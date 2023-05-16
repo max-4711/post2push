@@ -205,13 +205,13 @@ async function handleNotificationRequestResult(result) {
         console.log('Permission not granted');
         document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send push notifications, if you want to receive them.";
         document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-        document.getElementById("apiupdatespinner").innerText = " Push notifications blocked";
+        document.getElementById("apiupdatespinner").innerText = " Push notification permission: ".concat(Notification.permission);
         return;
     }
 
     document.getElementById("apiupdatespinner").innerText = " Waiting for service worker to get ready...";
 
-    await navigator.serviceWorker.ready.then(async function () {
+    await navigator.serviceWorker.ready.then(async () => {
         console.log('Service worker is ready, beginning to perfom init.');
         await updateExistingEndpoints();
     });
@@ -223,9 +223,8 @@ async function handleNotificationRequestResult(result) {
 }
 
 var clientToken = '';
-var existingEndpointsUpdated = false;
 async function updateExistingEndpoints() {
-    if (existingEndpointsUpdated === true) {
+    if (clientToken === '' || clientToken === null || typeof clientToken === 'undefined') {    
         console.log('Init already done, skipping.');
         return;
     }
@@ -247,7 +246,6 @@ async function updateExistingEndpoints() {
         userVisibleOnly: true,
         applicationServerKey: urlBase64ToUint8Array(publicVapidKey)
     });
-    existingEndpointsUpdated = true;
     console.log('Push registered. Init considered to be done.');
 
     document.getElementById("apiupdatespinner").innerText = " Persisting...";
