@@ -157,7 +157,7 @@ async function run() {
 }
 
 function checkNotificationPromise() {
-    if (['iPad', 'iPhone', 'iPod'].indexOf(navigator.userAgent) >= 0) { //legacy-ass safari requires old syntax
+    if (/iPad|iPhone|iPod/.test(navigator.userAgent)) { //legacy-ass safari requires old syntax
         return false;
     }
     else
