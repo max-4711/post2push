@@ -166,16 +166,6 @@ function checkNotificationPromise() {
     }
 }
 
-function legacyAssCallbackWrapper() {
-    return new Promise((resolve, reject) => {
-        Notification.requestPermission((successResponse) => {
-            resolve(successResponse);
-        }, (errorResponse) => {
-            reject(errorResponse);
-        });
-    });
-}
-
 async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
         if (checkNotificationPromise()) {
@@ -186,10 +176,9 @@ async function initialize() {
             });
         } else {
             document.getElementById("apiupdatespinner").innerText = " Requesting permission (iOS)...";
-            await legacyAssCallbackWrapper().then(async (result) => {
-                document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
-                await handleNotificationRequestResult(result);
-            });
+            const result = await Notification.requestPermission();
+            document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
+            await handleNotificationRequestResult(result);
         }
     }
     else {
