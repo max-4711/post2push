@@ -159,7 +159,7 @@ async function run() {
 
 async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
-        Notification.requestPermission().then(function (result) {
+        await Notification.requestPermission().then(async function (result) {
             if (result === 'denied') {
                 console.log('Permission wasn\'t granted. Allow a retry.');
                 document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send you push notifications, if you want to receive them.";
@@ -175,7 +175,7 @@ async function initialize() {
                 return;
             }
             if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.ready.then(async () => {
+                await navigator.serviceWorker.ready.then(async () => {
                     console.log('Service worker is ready, beginning to perfom init.');
                     await updateExistingEndpoints();
                 });
