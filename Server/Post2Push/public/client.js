@@ -185,7 +185,8 @@ async function initialize() {
             await handleNotificationRequestResult(result);
         } else {
             document.getElementById("apiupdatespinner").innerText = " Requesting permission (iOS)...";
-            const result = await legacyAssNotificationPermissionsCallbackWrapper();
+            const result = await Notification.requestPermission();
+            // const result = await legacyAssNotificationPermissionsCallbackWrapper();
             document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
             await handleNotificationRequestResult(result);
         }
