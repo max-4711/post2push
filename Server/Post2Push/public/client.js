@@ -55,8 +55,8 @@ async function createchannel() {
         headers: {
             'content-type': 'application/json'
         }
-    }).then((res) => {
-        res.text().then((text) => {
+    }).then(async (res) => {
+        await res.text().then((text) => {
             document.getElementById("createchannelbutton").disabled = false;
             document.getElementById("createchannelbutton").innerText = 'Create';
             if (res.ok) {
@@ -185,9 +185,9 @@ async function handleNotificationRequestResult(result) {
     // setTimeout(() => {
     //     console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
     //     updateExistingEndpoints();
-    // }, 10000);
+    // }, 5000);
 
-    // console.log('Service worker is ready, beginning to perfom init.');
+    console.log('Service worker is ready, beginning to perfom init.');
     await updateExistingEndpoints();
 }
 
@@ -230,7 +230,7 @@ async function updateExistingEndpoints() {
     if (typeof cookie === 'undefined' || cookie === null || cookie === '') {        
         console.log('No cookie detected -> endpoint needs to be registered.');
 
-        fetch(registerEndpointTargetUrl, {
+        await fetch(registerEndpointTargetUrl, {
             method: 'POST',
             body: JSON.stringify(payload),
             headers: {
@@ -266,14 +266,14 @@ async function updateExistingEndpoints() {
     if (tokensList === null || typeof tokensList === 'undefined' || tokensList.length === 0) {
         console.log('No tokens in cookie ' + clientTokens.length + ' -> endpoint needs to be registered.');
 
-        fetch(registerEndpointTargetUrl, {
+        await fetch(registerEndpointTargetUrl, {
             method: 'POST',
             body: JSON.stringify(payload),
             headers: {
                 'content-type': 'application/json'
             }
-        }).then((response) => {
-            response.text().then((text) => {
+        }).then(async (response) => {
+            await response.text().then((text) => {
                 console.log('Response: ' + text);
                 if (response.ok) {
                     var responseJson = JSON.parse(text);
@@ -301,25 +301,25 @@ async function updateExistingEndpoints() {
 
     var updateEndpointTargetUrl = 'https://PIPELINE_INSERT_APP_URL/clients/' + clientToken;
 
-    fetch(updateEndpointTargetUrl, {
+    await fetch(updateEndpointTargetUrl, {
         method: 'PUT',
         body: JSON.stringify(payload),
         headers: {
             'content-type': 'application/json'
         }
-    }).then((res) => {
+    }).then(async (res) => {
         if (res.status === '404' || res.status === 404) {
             console.log('Server is not aware of client token; resetting cookie and registering new endpoint.');
             tokensList = [];
 
-            fetch(registerEndpointTargetUrl, {
+            await fetch(registerEndpointTargetUrl, {
                 method: 'POST',
                 body: JSON.stringify(payload),
                 headers: {
                     'content-type': 'application/json'
                 }
-            }).then((response) => {
-                response.text().then((text) => {
+            }).then(async (response) => {
+                await response.text().then((text) => {
                     console.log('Response: ' + text);
                     if (response.ok) {
                         var responseJson = JSON.parse(text);
@@ -340,7 +340,7 @@ async function updateExistingEndpoints() {
             });
         }
         else {
-            res.text().then((text) => {
+            await res.text().then((text) => {
                 document.getElementById("subscribebutton").disabled = false;
                 document.getElementById("apiupdatespinner").style.display = 'none';
                 console.log('Endpoint for client token ' + clientToken + ' updated: ' + text);
@@ -414,8 +414,8 @@ async function posttochannel() {
         headers: {
             'content-type': 'application/json'
         }
-    }).then((res) => {
-        res.text().then((text) => {
+    }).then(async (res) => {
+        await res.text().then((text) => {
             document.getElementById("posttochannelbutton").disabled = false;
             document.getElementById("posttochannelbutton").innerText = 'Post';
             if (res.ok) {
