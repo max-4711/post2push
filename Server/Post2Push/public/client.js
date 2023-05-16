@@ -200,25 +200,23 @@ async function initialize() {
 }
 
 async function handleNotificationRequestResult(result) {
+    document.getElementById("apiupdatespinner").innerText = " Push notification permission: ".concat(Notification.permission);
+
     if (Notification.permission !== 'granted') {
         console.log('Permission not granted');
         document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send push notifications, if you want to receive them.";
-        document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-        document.getElementById("apiupdatespinner").innerText = " Push notification permission: ".concat(Notification.permission);
+        document.getElementById("nopushsupportwarning").className = "alert alert-dark";        
         return;
     }
-
-    document.getElementById("apiupdatespinner").innerText = " Waiting for service worker to get ready...";
-
-    await navigator.serviceWorker.ready.then(async () => {
-        console.log('Service worker is ready, beginning to perfom init.');
-        await updateExistingEndpoints();
-    });
 
     setTimeout(() => {
         console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
         updateExistingEndpoints();
     }, 10000);
+
+    await navigator.serviceWorker.ready;
+    console.log('Service worker is ready, beginning to perfom init.');
+    await updateExistingEndpoints();
 }
 
 var clientToken = '';
