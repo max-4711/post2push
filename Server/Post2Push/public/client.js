@@ -211,6 +211,8 @@ async function updateExistingEndpoints() {
         return;
     }
 
+    document.getElementById("apiupdatespinner").innerText = " Obtaining registration...";
+
     console.log('Registering service worker...');
     var registration = await navigator.serviceWorker.getRegistration('/post2push/public/');
     if (registration === '' || registration === null || typeof registration === 'undefined')
