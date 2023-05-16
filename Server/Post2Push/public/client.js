@@ -205,15 +205,14 @@ async function handleNotificationRequestResult(result) {
         await updateExistingEndpoints();
     });
 
-    setTimeout(function () {
+    setTimeout(() => {
         console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
         updateExistingEndpoints();
-    }, 10000);     
-}
+    }, 10000);
 
 var clientToken = '';
 async function updateExistingEndpoints() {
-    if (clientToken === '' || clientToken === null || typeof clientToken === 'undefined') {    
+    if (clientToken !== '' && clientToken !== null && typeof clientToken !== 'undefined') {    
         console.log('Init already done, skipping.');
         return;
     }
