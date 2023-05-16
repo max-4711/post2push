@@ -156,40 +156,13 @@ async function run() {
     });
 }
 
-function checkNotificationPromise() {
-    if (/iPad|iPhone|iPod/.test(navigator.userAgent)) { //legacy-ass safari requires old syntax
-        return false;
-    }
-    else
-    {
-        return true;
-    }
-}
-
-function legacyAssNotificationPermissionsCallbackWrapper() {
-    return new Promise((resolve, reject) => {
-        Notification.requestPermission((successResponse) => {
-            resolve(successResponse);
-        }, (errorResponse) => {
-            reject(errorResponse);
-        });
-    });
-}
 
 async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
-        if (checkNotificationPromise()) {
-            document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
-            const result = await Notification.requestPermission();
-            document.getElementById("apiupdatespinner").innerText = " Handling user input...";
-            await handleNotificationRequestResult(result);
-        } else {
-            document.getElementById("apiupdatespinner").innerText = " Requesting permission (iOS)...";
-            const result = await Notification.requestPermission();
-            // const result = await legacyAssNotificationPermissionsCallbackWrapper();
-            document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
-            await handleNotificationRequestResult(result);
-        }
+        document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
+        const result = await Notification.requestPermission();
+        document.getElementById("apiupdatespinner").innerText = " Handling user input...";
+        await handleNotificationRequestResult(result);
     }
     else {
         console.log('Browser does not support notifications.');
@@ -209,13 +182,12 @@ async function handleNotificationRequestResult(result) {
         return;
     }
 
-    setTimeout(() => {
-        console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
-        updateExistingEndpoints();
-    }, 10000);
+    // setTimeout(() => {
+    //     console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
+    //     updateExistingEndpoints();
+    // }, 10000);
 
-    await navigator.serviceWorker.ready;
-    console.log('Service worker is ready, beginning to perfom init.');
+    // console.log('Service worker is ready, beginning to perfom init.');
     await updateExistingEndpoints();
 }
 
@@ -237,6 +209,8 @@ async function updateExistingEndpoints() {
     }
 
     document.getElementById("apiupdatespinner").innerText = " Subscribing...";
+
+    await navigator.serviceWorker.ready;
 
     console.log('Registering push...');
     var deliveryDetails = await registration.pushManager.subscribe({
