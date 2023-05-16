@@ -2,6 +2,7 @@
 const cookieName = 'SubscriptionsCookie';
 
 function subscribechannel() {
+    initialize();
     if ('serviceWorker' in navigator) {
         run().catch(error => console.error(error));
     }
@@ -11,6 +12,7 @@ function subscribechannel() {
 }
 
 async function createchannel() {
+    initialize();
     var channelname = document.getElementById('create_channelnameinput').value;
     var subscriptionsecret = document.getElementById('create_channelsubscriptionsecret').value;
     var notificationiconuri = document.getElementById('create_notificationiconuri').value;
@@ -203,8 +205,10 @@ var existingEndpointsUpdated = false;
 async function updateExistingEndpoints() {
     if (existingEndpointsUpdated) {
         console.log('Init already done, skipping.');
-        return;        
-    }    
+        return;
+    }
+
+    document.getElementById("apiupdatespinner").innerText = " Initializing...";
 
     console.log('Registering service worker...');
     const registration = await navigator.serviceWorker.
@@ -354,11 +358,8 @@ async function updateExistingEndpoints() {
     });
 }
 
-window.addEventListener('load', function () {
-    initialize();
-})
-
 async function posttochannel() {
+    initialize();
     var channelname = document.getElementById('post_channelnameinput').value;
     var postsecret = document.getElementById('post_channelpushsecret').value;
     var messagetitle = document.getElementById('post_messagetitle').value;

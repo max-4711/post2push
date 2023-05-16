@@ -1,0 +1,30 @@
+{
+    "name": "post2push API helper",
+    "short_name": "post2push",
+    "description": "Web-Oberfl\u00E4che zum einfachen Zugriff auf die post2push API",
+    "icons": [
+      {
+        "src": "./icon_128.png",
+        "sizes": "128x128",
+        "type": "image/png"
+      },
+      {
+        "src": "./icon_256.png",
+        "sizes": "256x256",
+        "type": "image/png"
+      },
+      {
+        "src": "./icon_512.png",
+        "sizes": "512x512",
+        "type": "image/png"
+      }
+    ],
+    "start_url": "./",
+    "background": {
+        "service_worker": "./worker.js"
+    },
+    "display": "standalone",
+    "orientation": "any",
+    "background_color": "#3a0647",
+    "theme_color": "#052767"
+  }
