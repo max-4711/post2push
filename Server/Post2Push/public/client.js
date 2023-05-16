@@ -162,15 +162,15 @@ async function initialize() {
         document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
         await Notification.requestPermission().then(async function (result) {
             if (result === 'denied') {
-                console.log('Permission wasn\'t granted. Allow a retry.');
-                document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send you push notifications, if you want to receive them.";
+                console.log('Permission denied');
+                document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send push notifications, if you want to receive them.";
                 document.getElementById("nopushsupportwarning").className = "alert alert-dark";
                 document.getElementById("apiupdatespinner").innerText = " Push notifications blocked";
                 return;
             }
-            if (result === 'default') {
+            else if (result === 'default') {
                 console.log('The permission request was dismissed.');
-                document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send you push notifications, if you want to receive them.";
+                document.getElementById("nopushsupportwarning").innerText = "You have to answer the push notification prompt, if you want to receive them.";
                 document.getElementById("nopushsupportwarning").className = "alert alert-dark";
                 document.getElementById("apiupdatespinner").innerText = " Push notifications promt unanswered";
                 return;
@@ -188,13 +188,12 @@ async function initialize() {
                         console.log('Service worker is ready, beginning to perfom init.');
                         await updateExistingEndpoints();
                     });
+
+                    setTimeout(function () {
+                        console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
+                        updateExistingEndpoints();
+                    }, 10000);
                 }
-
-
-                setTimeout(async function () {
-                    console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
-                    await updateExistingEndpoints();
-                }, 10000);
             }
             else {
                 document.getElementById("nopushsupportwarning").innerText = "Either you are visiting this site via an unsecure http connection, in incognito mode, or your browser does not support service workers (which are required to receive push notifications). Please ensure you are using https and you are currently not using incognito mode. If this does not solve your problem, please consider using another browser.";
@@ -214,7 +213,7 @@ async function initialize() {
 var clientToken = '';
 var existingEndpointsUpdated = false;
 async function updateExistingEndpoints() {
-    if (existingEndpointsUpdated) {
+    if (existingEndpointsUpdated === true) {
         console.log('Init already done, skipping.');
         return;
     }
