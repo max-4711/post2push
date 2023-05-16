@@ -178,7 +178,7 @@ async function initialize() {
 
             if ('serviceWorker' in navigator) {
                 document.getElementById("apiupdatespinner").innerText = " Waiting for service worker to get ready...";
-                await navigator.serviceWorker.ready.then(async () => {
+                await navigator.serviceWorker.ready.then(async function () {
                     console.log('Service worker is ready, beginning to perfom init.');
                     await updateExistingEndpoints();
                 });
