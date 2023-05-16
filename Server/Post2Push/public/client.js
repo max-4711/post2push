@@ -111,8 +111,8 @@ async function run() {
         headers: {
             'content-type': 'application/json'
         }
-    }).then((res) => {
-        res.text().then((text) => {
+    }).then(async (res) => {
+        await res.text().then((text) => {
             document.getElementById("subscribebutton").disabled = false;
             document.getElementById("subscribebutton").innerText = 'Subscribe';
 
@@ -236,8 +236,8 @@ async function updateExistingEndpoints() {
             headers: {
                 'content-type': 'application/json'
             }
-        }).then((response) => {
-            response.text().then((text) => {
+        }).then(async (response) => {
+            await response.text().then((text) => {
                 console.log('Response: ' + text);
                 var tokensList;
                 if (response.ok) {
