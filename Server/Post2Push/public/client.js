@@ -168,14 +168,17 @@ function checkNotificationPromise() {
 
 async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
-        document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
 
         if (checkNotificationPromise()) {
+            document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
             await Notification.requestPermission().then(async (result) => {
+                document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
                 await handleNotificationRequestResult(result); 
             });
         } else { //legacy-ass safari requires old syntax
+            document.getElementById("apiupdatespinner").innerText = " Requesting permission (iOS)...";
             await Notification.requestPermission(async (result) => {
+                document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
                 await handleNotificationRequestResult(result);
             });
         }
