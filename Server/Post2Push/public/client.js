@@ -166,9 +166,18 @@ function checkNotificationPromise() {
     }
 }
 
+function legacyAssCallbackWrapper() {
+    return new Promise((resolve, reject) => {
+        Notification.requestPermission((successResponse) => {
+            resolve(successResponse);
+        }, (errorResponse) => {
+            reject(errorResponse);
+        });
+    });
+}
+
 async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
-
         if (checkNotificationPromise()) {
             document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
             await Notification.requestPermission().then(async (result) => {
@@ -177,7 +186,7 @@ async function initialize() {
             });
         } else {
             document.getElementById("apiupdatespinner").innerText = " Requesting permission (iOS)...";
-            await Notification.requestPermission(async (result) => {
+            await legacyAssCallbackWrapper().then(async (result) => {
                 document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
                 await handleNotificationRequestResult(result);
             });
