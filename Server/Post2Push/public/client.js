@@ -157,7 +157,7 @@ async function run() {
 }
 
 function checkNotificationPromise() {
-    if (/iPad|iPhone|iPod/.test(userAgent) && !window.MSStream) {
+    if (['iPad', 'iPhone', 'iPod'].indexOf(navigator.userAgent) >= 0) { //legacy-ass safari requires old syntax
         return false;
     }
     else
@@ -172,10 +172,10 @@ async function initialize() {
         if (checkNotificationPromise()) {
             document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
             await Notification.requestPermission().then(async (result) => {
-                document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
+                document.getElementById("apiupdatespinner").innerText = " Handling user input...";
                 await handleNotificationRequestResult(result); 
             });
-        } else { //legacy-ass safari requires old syntax
+        } else {
             document.getElementById("apiupdatespinner").innerText = " Requesting permission (iOS)...";
             await Notification.requestPermission(async (result) => {
                 document.getElementById("apiupdatespinner").innerText = " Handling user input (iOS)...";
