@@ -156,51 +156,28 @@ async function run() {
     });
 }
 
+function checkNotificationPromise() {
+    try {
+        Notification.requestPermission().then();
+    } catch (e) {
+        return false;
+    }
+    return true;
+}
 
 async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
         document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
-        await Notification.requestPermission().then(async function (result) {
-            if (result === 'denied') {
-                console.log('Permission denied');
-                document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send push notifications, if you want to receive them.";
-                document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-                document.getElementById("apiupdatespinner").innerText = " Push notifications blocked";
-                return;
-            }
-            else if (result === 'default') {
-                console.log('The permission request was dismissed.');
-                document.getElementById("nopushsupportwarning").innerText = "You have to answer the push notification prompt, if you want to receive them.";
-                document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-                document.getElementById("apiupdatespinner").innerText = " Push notifications promt unanswered";
-                return;
-            }
 
-            if ('serviceWorker' in navigator) {
-                document.getElementById("apiupdatespinner").innerText = " Waiting for service worker to get ready...";
-
-                if (/iPad|iPhone|iPod/.test(userAgent) && !window.MSStream) {
-                    console.log('Skipping to wait for the service worker to get ready on mobile safari.');
-                    await updateExistingEndpoints();                }
-                else
-                {
-                    await navigator.serviceWorker.ready.then(async function () {
-                        console.log('Service worker is ready, beginning to perfom init.');
-                        await updateExistingEndpoints();
-                    });
-
-                    setTimeout(function () {
-                        console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
-                        updateExistingEndpoints();
-                    }, 10000);
-                }
-            }
-            else {
-                document.getElementById("nopushsupportwarning").innerText = "Either you are visiting this site via an unsecure http connection, in incognito mode, or your browser does not support service workers (which are required to receive push notifications). Please ensure you are using https and you are currently not using incognito mode. If this does not solve your problem, please consider using another browser.";
-                document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-                document.getElementById("apiupdatespinner").innerText = " Service worker unavailable!";
-            }
-        });
+        if (checkNotificationPromise()) {
+            await Notification.requestPermission().then(async (result) => {
+                await handleNotificationRequestResult(result); 
+            });
+        } else { //legacy-ass safari requires old syntax
+            await Notification.requestPermission(async (result) => {
+                await handleNotificationRequestResult(result);
+            });
+        }
     }
     else {
         console.log('Browser does not support notifications.');
@@ -208,6 +185,28 @@ async function initialize() {
         document.getElementById("nopushsupportwarning").className = "alert alert-dark";
         document.getElementById("apiupdatespinner").innerText = " Push notifications not supported.";
     }
+}
+
+async function handleNotificationRequestResult(result) {
+    if (Notification.permission !== 'granted') {
+        console.log('Permission not granted');
+        document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send push notifications, if you want to receive them.";
+        document.getElementById("nopushsupportwarning").className = "alert alert-dark";
+        document.getElementById("apiupdatespinner").innerText = " Push notifications blocked";
+        return;
+    }
+
+    document.getElementById("apiupdatespinner").innerText = " Waiting for service worker to get ready...";
+
+    await navigator.serviceWorker.ready.then(async function () {
+        console.log('Service worker is ready, beginning to perfom init.');
+        await updateExistingEndpoints();
+    });
+
+    setTimeout(function () {
+        console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
+        updateExistingEndpoints();
+    }, 10000);     
 }
 
 var clientToken = '';
