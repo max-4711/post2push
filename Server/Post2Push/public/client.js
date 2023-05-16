@@ -159,6 +159,7 @@ async function run() {
 
 async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
+        document.getElementById("apiupdatespinner").innerText = " Requesting permission...";
         await Notification.requestPermission().then(async function (result) {
             if (result === 'denied') {
                 console.log('Permission wasn\'t granted. Allow a retry.');
@@ -174,7 +175,9 @@ async function initialize() {
                 document.getElementById("apiupdatespinner").innerText = " Push notifications promt unanswered";
                 return;
             }
+
             if ('serviceWorker' in navigator) {
+                document.getElementById("apiupdatespinner").innerText = " Waiting for service worker to get ready...";
                 await navigator.serviceWorker.ready.then(async () => {
                     console.log('Service worker is ready, beginning to perfom init.');
                     await updateExistingEndpoints();
@@ -209,8 +212,12 @@ async function updateExistingEndpoints() {
     }
 
     console.log('Registering service worker...');
-    const registration = await navigator.serviceWorker.
-        register('https://PIPELINE_INSERT_APP_URL/public/worker.js', { scope: '/post2push/public/' });
+    var registration = await navigator.serviceWorker.getRegistration('/post2push/public/');
+    if (registration === '' || registration === null || typeof registration === 'undefined')
+    {
+        document.getElementById("apiupdatespinner").innerText = " Registering...";
+        registration = await navigator.serviceWorker.register('https://PIPELINE_INSERT_APP_URL/public/worker.js', { scope: '/post2push/public/' });
+    }
 
     document.getElementById("apiupdatespinner").innerText = " Subscribing...";
 
@@ -221,6 +228,8 @@ async function updateExistingEndpoints() {
     });
     existingEndpointsUpdated = true;
     console.log('Push registered. Init considered to be done.');
+
+    document.getElementById("apiupdatespinner").innerText = " Persisting...";
 
     var cookie = getCookie(cookieName);
     var registerEndpointTargetUrl = 'https://PIPELINE_INSERT_APP_URL/clients/';
