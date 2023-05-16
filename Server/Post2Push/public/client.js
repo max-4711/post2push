@@ -1,8 +1,8 @@
 ﻿const publicVapidKey = 'PIPELINE_INSERT_PUBLICVAPIDKEY';
 const cookieName = 'SubscriptionsCookie';
 
-function subscribechannel() {
-    initialize();
+async function subscribechannel() {
+    await initialize();
     if ('serviceWorker' in navigator) {
         run().catch(error => console.error(error));
     }
@@ -12,7 +12,7 @@ function subscribechannel() {
 }
 
 async function createchannel() {
-    initialize();
+    await initialize();
     var channelname = document.getElementById('create_channelnameinput').value;
     var subscriptionsecret = document.getElementById('create_channelsubscriptionsecret').value;
     var notificationiconuri = document.getElementById('create_notificationiconuri').value;
@@ -157,7 +157,7 @@ async function run() {
 }
 
 
-function initialize() {
+async function initialize() {
     if ('Notification' in window && navigator.serviceWorker) {
         Notification.requestPermission().then(function (result) {
             if (result === 'denied') {
@@ -175,14 +175,14 @@ function initialize() {
                 return;
             }
             if ('serviceWorker' in navigator) {
-                navigator.serviceWorker.ready.then(() => {
+                navigator.serviceWorker.ready.then(async () => {
                     console.log('Service worker is ready, beginning to perfom init.');
-                    updateExistingEndpoints();
+                    await updateExistingEndpoints();
                 });
 
-                setTimeout(function () {
+                setTimeout(async function () {
                     console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
-                    updateExistingEndpoints();
+                    await updateExistingEndpoints();
                 }, 10000);
             }
             else {
@@ -359,7 +359,7 @@ async function updateExistingEndpoints() {
 }
 
 async function posttochannel() {
-    initialize();
+    await initialize();
     var channelname = document.getElementById('post_channelnameinput').value;
     var postsecret = document.getElementById('post_channelpushsecret').value;
     var messagetitle = document.getElementById('post_messagetitle').value;

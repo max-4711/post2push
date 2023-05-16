@@ -58,7 +58,7 @@
             </div>
             <input type="text" class="form-control" id="subscribe_channelsubscriptionsecret" aria-describedby="subscribe_channelsubscriptionsecretdesc">
         </div>
-        <button type="button" class="btn btn-primary" onclick="initAndSub()" id="subscribebutton" disabled>Subscribe</button><br />
+        <button type="button" class="btn btn-primary" onclick="initAndSub()" id="subscribebutton">Subscribe</button><br />
         <br />
 
         <div class="alert alert-success" role="alert" id="subscribe_feedbackalert" hidden="hidden">
@@ -66,8 +66,7 @@
         </div>
     </div>
 
-    <script type="application/javascript" src="https://api.studio-4711.com/post2push/public/client.js"></script>
-    <!-- <script type="application/javascript" src="https://PIPELINE_INSERT_APP_URL/public/client.js"></script> -->
+    <script type="application/javascript" src="https://PIPELINE_INSERT_APP_URL/public/client.js"></script>
     <script type="application/javascript">
         const queryString = window.location.search;
         const urlParams = new URLSearchParams(queryString);
