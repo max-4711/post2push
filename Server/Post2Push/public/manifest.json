@@ -2,6 +2,7 @@
     "name": "post2push API helper",
     "short_name": "post2push",
     "description": "Web-Oberfl\u00E4che zum einfachen Zugriff auf die post2push API",
+    "id": "/post2push/public/",
     "icons": [
       {
         "src": "./icon_128.png",
@@ -19,7 +20,7 @@
         "type": "image/png"
       }
     ],
-    "start_url": "./",
+    "start_url": "./subscribe.html",
     "background": {
         "service_worker": "./worker.js"
     },

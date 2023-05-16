@@ -178,10 +178,18 @@ async function initialize() {
 
             if ('serviceWorker' in navigator) {
                 document.getElementById("apiupdatespinner").innerText = " Waiting for service worker to get ready...";
-                await navigator.serviceWorker.ready.then(async function () {
-                    console.log('Service worker is ready, beginning to perfom init.');
-                    await updateExistingEndpoints();
-                });
+
+                if (/iPad|iPhone|iPod/.test(userAgent) && !window.MSStream) {
+                    console.log('Skipping to wait for the service worker to get ready on mobile safari.');
+                    await updateExistingEndpoints();                }
+                else
+                {
+                    await navigator.serviceWorker.ready.then(async function () {
+                        console.log('Service worker is ready, beginning to perfom init.');
+                        await updateExistingEndpoints();
+                    });
+                }
+
 
                 setTimeout(async function () {
                     console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
