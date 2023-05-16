@@ -164,14 +164,14 @@ async function initialize() {
                 console.log('Permission wasn\'t granted. Allow a retry.');
                 document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send you push notifications, if you want to receive them.";
                 document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-                document.getElementById("apiupdatespinner").style.display = 'none';
+                document.getElementById("apiupdatespinner").innerText = " Push notifications blocked";
                 return;
             }
             if (result === 'default') {
                 console.log('The permission request was dismissed.');
                 document.getElementById("nopushsupportwarning").innerText = "You have to authorize this site to send you push notifications, if you want to receive them.";
                 document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-                document.getElementById("apiupdatespinner").style.display = 'none';
+                document.getElementById("apiupdatespinner").innerText = " Push notifications promt unanswered";
                 return;
             }
             if ('serviceWorker' in navigator) {
@@ -188,7 +188,7 @@ async function initialize() {
             else {
                 document.getElementById("nopushsupportwarning").innerText = "Either you are visiting this site via an unsecure http connection, in incognito mode, or your browser does not support service workers (which are required to receive push notifications). Please ensure you are using https and you are currently not using incognito mode. If this does not solve your problem, please consider using another browser.";
                 document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-                document.getElementById("apiupdatespinner").style.display = 'none';
+                document.getElementById("apiupdatespinner").innerText = " Service worker unavailable!";
             }
         });
     }
@@ -196,7 +196,7 @@ async function initialize() {
         console.log('Browser does not support notifications.');
         document.getElementById("nopushsupportwarning").innerText = "Either you are visiting this site via an unsecure http connection, in incognito mode, or your browser does not support service workers (which are required to receive push notifications). Please ensure you are using https and you are currently not using incognito mode. If this does not solve your problem, please consider using another browser.";
         document.getElementById("nopushsupportwarning").className = "alert alert-dark";
-        document.getElementById("apiupdatespinner").style.display = 'none';
+        document.getElementById("apiupdatespinner").innerText = " Push notifications not supported.";
     }
 }
 
@@ -208,11 +208,11 @@ async function updateExistingEndpoints() {
         return;
     }
 
-    document.getElementById("apiupdatespinner").innerText = " Initializing...";
-
     console.log('Registering service worker...');
     const registration = await navigator.serviceWorker.
         register('https://PIPELINE_INSERT_APP_URL/public/worker.js', { scope: '/post2push/public/' });
+
+    document.getElementById("apiupdatespinner").innerText = " Subscribing...";
 
     console.log('Registering push...');
     var deliveryDetails = await registration.pushManager.subscribe({
