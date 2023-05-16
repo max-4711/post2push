@@ -157,12 +157,13 @@ async function run() {
 }
 
 function checkNotificationPromise() {
-    try {
-        Notification.requestPermission().then();
-    } catch (e) {
+    if (/iPad|iPhone|iPod/.test(userAgent) && !window.MSStream) {
         return false;
     }
-    return true;
+    else
+    {
+        return true;
+    }
 }
 
 async function initialize() {
