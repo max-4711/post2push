@@ -218,6 +218,7 @@ async function handleNotificationRequestResult(result) {
         console.log('Timeout expired, registering push now, whether the service worker is ready or not...');
         updateExistingEndpoints();
     }, 10000);
+}
 
 var clientToken = '';
 async function updateExistingEndpoints() {
