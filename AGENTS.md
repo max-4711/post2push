@@ -1,0 +1,94 @@
+# Working on Post2Push
+
+## Documentation
+
+Record durable facts and decisions discovered during work in the appropriate
+document: user-facing setup, operation, and behavior in
+`Server/Post2Push/README.md`; contributor guidance and implementation follow-ups
+here. Update existing entries rather than duplicating information across these
+files. Clearly distinguish proposed work from agreed decisions and completed work.
+
+## Development constraints
+
+- Keep the application a simple, lightweight Web Push broker with its browser
+  client in this repository. Prefer incremental modernization over a framework
+  rewrite or new infrastructure without an explicit decision.
+- Preserve existing API routes, case-sensitive JSON field names, authentication
+  requirements, response shapes, and database compatibility unless a behavior
+  change is explicitly agreed. `api_endpoints.md` is a legacy reference; confirm
+  its statements against the route implementations before relying on them.
+- Preserve existing browser registrations and stored tokens during client
+  modernization. The `SubscriptionsCookie` JSON array stores the client token
+  first, followed by subscription tokens.
+- Follow the runtime, configuration, build, and deployment instructions in the
+  application README. Do not edit generated JavaScript or `dist` as source.
+- TypeScript annotations do not validate incoming JSON or database JSON. Validate
+  external inputs at runtime; do not replace validation with casts or `any`.
+- Add focused regression tests for changed broker behavior in `test/`, using the
+  injectable `createApp` dependencies (fake `Database` and `PushSender`); tests
+  need no MySQL server or push service. Tests import compiled modules from
+  `dist`, so build before testing.
+
+## Branching and releases
+
+- Do all work on a feature branch created from `master`; merge into `master` via
+  pull request. Never commit directly to `master` or `release`.
+- Changes reaching `release` deploy to production immediately. Only update
+  `release` from `master` when a release is intended.
+
+## Backend conventions
+
+- Strict TypeScript (`tsconfig.json`): no `any`, no non-null assertions to
+  silence diagnostics; request bodies are `unknown` until validated with the
+  helpers in `http/validation.ts`.
+- Route handlers are wrapped in `asyncHandler` and report client errors by
+  throwing `HttpError`; `http/errors.ts` turns errors into JSON responses and
+  never exposes database error details.
+- Database access goes through `Database.query`, which uses the pool per query.
+  Handlers never hold connections. Multi-statement transactions would need an
+  explicit, released connection.
+- Compare secrets with `secretsEqual`; generate tokens with `generateToken`.
+- Database column lengths (`Database/init.sql`) bound token and input lengths.
+
+## Modernization status
+
+The project began as a learning project; the backend had `.ts` files but used
+`any`, untyped `require`, and non-strict compilation throughout.
+
+### Modernization progress
+
+1. **Done:** build/test baseline; API regression tests with fake dependencies.
+2. **Done:** strict TypeScript backend; typed dependencies; validated request
+   bodies; app factory with dependency injection; per-query pooled connections.
+3. **Done:** push dispatch awaits results; duplicated payload construction
+   replaced by one typed `NotificationPayload` (worker contract unchanged).
+4. **Open:** runtime dependency upgrades (Express 5, `mysql` -> `mysql2`,
+   current `web-push`), reviewed separately.
+5. **Open:** browser client and service worker modernization (TypeScript,
+   no duplicated fetch/registration code).
+
+### Fixed findings (2026-12-02)
+
+- The push route never updated `last_push_timestamp` (it re-ran the channel
+  select), so the purge endpoint deleted actively used channels after a year.
+- Push success/error counts were returned before sends settled (always 0 errors).
+- The base router acquired a pooled connection for *every* request under the base
+  route and later routers overwrote `req.connection` with a second one, leaking
+  one connection per non-root API request until the pool (20) was exhausted and
+  requests hung. Unknown routes outside the base route crashed in the 404 handler.
+- JSON routes rejected `application/json; charset=...`; fields were unchecked
+  for type. `MessageIsPersistent: "false"` was treated as persistent.
+- Tokens/secrets used `Math.random()`; secret comparison was not constant-time.
+- `public/client.js` referenced undefined `clientTokens`.
+- Purge errors returned raw database errors to callers.
+
+### Open follow-ups
+
+- **SSRF risk:** anyone can register a client whose endpoint the server then
+  POSTs to. Endpoints are now restricted to `https:` URLs; consider an allowlist
+  of known push-service hosts.
+- Push services answer 404/410 for expired subscriptions; such clients are never
+  removed automatically.
+- `Post2Push.njsproj` (legacy Visual Studio project) still lists deleted files;
+  decide whether to update or remove it.
+- Channel creation for an existing name now returns 409 instead of 500.

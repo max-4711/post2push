@@ -3,9 +3,14 @@
 <br /><br />
 ## Base route: PIPELINE_INSERT_APP_URL/
 
+__General remarks:__
+* Request bodies are JSON. Endpoints listing an accepted content type require `application/json` (parameters such as `charset` are allowed) and answer HTTP 406 otherwise.
+* Text parameters must be JSON strings; other types are rejected with HTTP 400. `null` is treated like an omitted parameter.
+* Errors are returned as `{ "Error": "..." }`.
+
 <br /><br />
 ## GET /
-__Description:__ Can be used as indicator for availability of the post2push service.
+__Description:__ Can be used as indicator for availability of the post2push service, including its database connection (HTTP 500 if the database is unreachable).
 
 <br /><br />
 ## DELETE /
@@ -17,7 +22,7 @@ The following database entries will be deleted:
 * Clients with no subscriptions and last modification more than 1 day in the past.
 
 __Parameters:__
-* ChannelCreationSecret: Secret configured in app.config.js in order to prove to be authorized to delete channels.
+* ChannelCreationSecret: Server secret (runtime variable `CHANNEL_CREATION_SECRET`) in order to prove to be authorized to delete channels.
 
 __Returns:__
 * Error (if applicable): One sentence explaining what has gone wrong.
@@ -31,8 +36,8 @@ __Description:__ Creates a new push channel.
 __Accepted content type:__ application/json
 
 __Parameters:__
-* Name: Desired name of the new push channel. Will also be used to uniquely identify the channel on the server. Maximum length is 50 characters. Only characters a-Z and 0-9 are allowed. If a channel with same name already exists, channel creation will fail.
-* ChannelCreationSecret: Secret configured in app.config.js in order to prove to be authorized to create new channels.
+* Name: Desired name of the new push channel. Will also be used to uniquely identify the channel on the server. Maximum length is 50 characters. Only characters a-Z and 0-9 are allowed. If a channel with same name already exists, channel creation fails with HTTP 409.
+* ChannelCreationSecret: Server secret (runtime variable `CHANNEL_CREATION_SECRET`) in order to prove to be authorized to create new channels.
 * SubscriptionSecret (optional): Desired secret, which will be needed to subscribe to the channel. If not provided, created channel can be subscribed without any authentication. Maximum length is 40 characters.
 * IconUrl (optional): URL of any image, which will be shown in push notifications posted to the channel. If not provided, no icon will be shown. Maximum length is 200 characters.
 
@@ -50,7 +55,7 @@ __Accepted content type:__ application/json
 
 __Parameters:__
 * name (in route): Name of the target push channel
-* ChannelCreationSecret: Secret configured in app.config.js in order to prove to be authorized to edit channels.
+* ChannelCreationSecret: Server secret (runtime variable `CHANNEL_CREATION_SECRET`) in order to prove to be authorized to edit channels.
 * SubscriptionSecret (optional): Desired secret, which will be needed to subscribe to the channel. If not provided, created channel can be subscribed without any authentication. Maximum length is 40 characters.
 * IconUrl (optional): URL of any image, which will be shown in push notifications posted to the channel. If not provided, no icon will be shown. Maximum length is 200 characters.
 
@@ -65,7 +70,7 @@ __Description:__ Deletes a push channel.
 
 __Parameters:__
 * name (in route): Name of the target push channel
-* ChannelCreationSecret: Secret configured in app.config.js in order to prove to be authorized to delete channels.
+* ChannelCreationSecret: Server secret (runtime variable `CHANNEL_CREATION_SECRET`) in order to prove to be authorized to delete channels.
 
 __Returns:__
 * Error (if applicable): One sentence explaining what has gone wrong.
@@ -83,7 +88,7 @@ __Parameters:__
 * MessageContent: Content of the push notification.
 * MessageTitle: Title of the push notification.
 * PushSecret: Secret in order to prove to be authorized to push to this channel.
-* MessageIsPersistent (optional): boolean, which prevents the notification from automatically disappearing after a while, if set to true. Defaults to false and may not be supported by all receivers.
+* MessageIsPersistent (optional): `true` (or the string `"true"`), which prevents the notification from automatically disappearing after a while, if set to true. Defaults to false and may not be supported by all receivers.
 * ActionUrl (optional): Extends the notification by a button which will cause the passed URL to be opened, if the user clicks on it. May not be supported by all receivers.
 * MessageTtl (optional): Number of minutes a notification is tried to be delivered, if the receiver is offline. Defaults to 4320 (3 days).
 * MessageTag (optional): If set, previous notifications with the same MessageTag (if existing) will be updated instead of displaying a new notification.
@@ -93,7 +98,7 @@ __Returns:__
 * Message (if applicable): Confirmation for notifications have been sent.
 
 __Remarks:__
-The server may also return additional information about the count of push notifications dispatched, including statistics about errors and/or successful deliveries. Please note, that these numbers -if provided- only reference delivery to the push notification provider, not to their endpoints.
+The response contains `Total` (number of subscribed clients), `Successful`, and `Errors`. The server waits for all push notification providers to respond before answering. Please note that these numbers only reference acceptance by the push notification provider, not delivery to the device.
 
 
 <br /><br />
@@ -103,8 +108,8 @@ __Description:__ Registers a new client (= receiver for push notifications)
 __Accepted content type:__ application/json
 
 __Parameters:__
-* DeliveryDetails: Object containing information about VAPID push notification delivery
-    * endpoint
+* DeliveryDetails: Object containing information about VAPID push notification delivery (as produced by `PushSubscription.toJSON()`)
+    * endpoint (https URL)
     * keys
         * auth
         * p256dh
@@ -148,8 +153,8 @@ __Description:__ Updates the data of a client.
 
 __Parameters:__
 * token (in route): Token uniquely identifying the client
-* DeliveryDetails: Object containing information about VAPID push notification delivery
-    * endpoint
+* DeliveryDetails: Object containing information about VAPID push notification delivery (as produced by `PushSubscription.toJSON()`)
+    * endpoint (https URL)
     * keys
         * auth
         * p256dh

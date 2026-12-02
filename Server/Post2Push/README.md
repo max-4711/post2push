@@ -1,10 +1,49 @@
 ﻿# Post2Push
 
+## Application overview
+
+Post2Push is a lightweight Web Push notification broker with a bundled browser
+client. Clients register their Web Push delivery details, subscribe to named
+channels, and receive notifications when an authorized caller invokes the
+channel's push API. MySQL stores channels, clients, and subscriptions.
+
+| Location | Purpose |
+| --- | --- |
+| `app.ts` | Startup entry point: loads configuration, wires real dependencies, listens |
+| `application.ts` | `createApp(dependencies)`: Express app, CORS, route mounting, error handling |
+| `routes/` | Base API, channel management/push, clients, and subscriptions |
+| `http/` | HTTP errors, async handler wrapper, request validation helpers |
+| `database.ts` | Promise-based MySQL pool access (`Database` interface) |
+| `push.ts` | Web Push sending, delivery-details validation, payload contract |
+| `helpers/tokens.ts` | Cryptographically random tokens and constant-time secret comparison |
+| `config/` | Runtime configuration from environment variables |
+| `public/` | Browser pages, JavaScript client, service worker, and assets |
+| `scripts/` | Deployment packaging and configuration/deployment tests |
+| `test/` | API tests against a fake database and push sender |
+| `../../Database/init.sql` | Legacy schema initialization SQL |
+| `../../api_endpoints.md` | Legacy API reference; some descriptions are outdated |
+
+Backend application sources are strict TypeScript; browser scripts, tests, and
+Node tooling scripts are currently JavaScript. Compiled backend output goes into `dist`.
+Contributor guidance and modernization findings are in
+[`../../AGENTS.md`](../../AGENTS.md).
+
+**Do not run `Database/init.sql` against an existing installation:** it starts by
+dropping the subscription, channel, and client tables.
+
+## Branching model
+
+- Work happens on feature branches created from `master`; changes reach `master`
+  through pull requests.
+- `master` is the integration branch. It is not deployed.
+- `release` is the production branch: **every push to `release` deploys to
+  production.** Release by opening a pull request from `master` to `release`.
+
 ## GitHub CI
 
-`.github/workflows/ci.yml` builds and tests pull requests and pushes to `master`
-using Node 24 LTS, a locked local TypeScript compiler, and `npm ci`.
-After successful checks on `master`, it creates a deployment artifact containing
+`.github/workflows/ci.yml` builds and tests every pushed branch and every pull
+request targeting `master` or `release`, using Node 24 LTS, a locked local
+TypeScript compiler, and `npm ci`. After successful checks on `release`, it creates a deployment artifact containing
 `deploy.zip`, with compiled JavaScript, configured public files, and production
 dependencies. It then uploads the ZIP over SSH/SCP, extracts it into the existing
 cPanel application directory, protects `config` from HTTP access, and requests a
@@ -19,7 +58,7 @@ Actions variables: artifacts from this public repository must be treated as publ
    If your action allowlist is restricted, allow `actions/checkout`,
    `actions/setup-node`, and `actions/upload-artifact`.
 2. Create a GitHub environment called **production** under **Settings >
-   Environments**. Restrict its deployment branches to `master`; optionally require
+   Environments**. Restrict its deployment branches to `release`; optionally require
    approval before packaging and deployment.
 3. Add the following **environment variables** (not secrets) to `production`:
 
@@ -55,7 +94,7 @@ host CA becomes available.
 
 Missing or malformed settings fail packaging/deployment; the build/test job does
 not need deployment variables or secrets. Do not run the workflow until the host's
-runtime configuration below is ready: a `master` push or manual run on `master`
+runtime configuration below is ready: a `release` push or manual run on `release`
 will deploy automatically after any environment approval.
 
 ### Deployment host configuration
@@ -107,6 +146,11 @@ npm ci
 npm run build
 npm test
 ```
+
+The tests cover runtime configuration, public-file packaging, mocked SSH
+deployment, and the HTTP API against a fake database and push sender. They do not
+exercise a real MySQL server or actual Web Push delivery. `npm test` uses compiled configuration modules, so build first.
+There is currently no lint script.
 
 For packaging, supply the three public variables above, run `npm run package`,
 then `npm ci --omit=dev --ignore-scripts --prefix dist`. The `dist` directory is

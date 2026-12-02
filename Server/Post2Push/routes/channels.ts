@@ -1,490 +1,156 @@
-﻿/*
+/*
  * /channels/...
  */
 import express = require('express');
-import TokenGenerator = require('../helpers/tokengenerator');
-import AppConfiguration = require('../config/app.config');
-import webpush = require('web-push');
+import { DatabaseError, WriteResult } from '../database';
+import { asyncHandler, HttpError, reject } from '../http/errors';
+import { bodyOf, nonEmpty, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
+import { generateToken, secretsEqual } from '../helpers/tokens';
+import { dispatch, NotificationPayload } from '../push';
+import { authorizeChannelAdministration, publicAssetUrl, requireMaximumLength, RouteDependencies } from './shared';
 
-const mysql = require('mysql');
-const tokenGenerator = new TokenGenerator();
-const appConfig = new AppConfiguration();
-const router = express.Router();
+const channelNamePattern = /^[0-9a-zA-Z]+$/;
+const defaultTtlMinutes = 3 * 24 * 60;
+const maximumTtlMinutes = 28 * 24 * 60;
 
-const middleware = {
-    getDbConnection: require('../middleware/getDbConnection')
-};
-router.use(middleware.getDbConnection);
+interface ChannelRow {
+    push_secret: string;
+    icon_url: string | null;
+}
 
-router.delete('/', (req: any, res: express.Response) => {
-    req.connection.release();
-    res.status(405).json({ 'Error': 'DELETE not allowed.' }).end();
-    return;
-});
+interface ReceiverRow {
+    delivery_details: string;
+}
 
-router.get('/', (req: any, res: express.Response) => {
-    req.connection.release();
-    res.status(405).json({ 'Error': 'Not supported.' }).end();
-    return;
-});
+function isPersistent(value: unknown): boolean {
+    return value === true || value === 'true';
+}
 
-router.post('/', (req: any, res: express.Response) => {
-    if (req.headers['content-type'] !== 'application/json') {
-        req.connection.release();
-        res.status(406).json({ 'Error': 'Only type application/json supported' }).end();
-        return;
-    }
-    if (req.body.Name === null || typeof req.body.Name === 'undefined') {
-        req.connection.release();
-        res.status(400).json({ 'Error': 'Missing desired Name' }).end();
-        return;
-    }
-    if (req.body.ChannelCreationSecret === null || typeof req.body.ChannelCreationSecret === 'undefined') {
-        req.connection.release();
-        res.status(401).json({ 'Error': 'Missing ChannelCreationSecret' }).end();
-        return;
-    }
-    if (req.body.ChannelCreationSecret !== appConfig.channelcreationsecret) {
-        req.connection.release();
-        res.status(401).json({ 'Error': 'Invalid ChannelCreationSecret' }).end();
-        return;
-    }
-    if (req.body.Name.length > 50) {
-        req.connection.release();
-        res.status(400).json({ 'Error': 'Maximum supported length for channel name is 50 characters' }).end();
-        return;
-    }
-    const letters = /^[0-9a-zA-Z]+$/;
-    if (!req.body.Name.match(letters)) {
-        req.connection.release();
-        res.status(403).json({ 'Error': 'Name contains illegal characters, only a-Z and 0-9 are allowed' }).end();
-        return;
-    }
+function ttlMinutes(value: unknown): number {
+    return typeof value === 'number' && value > 0 && value <= maximumTtlMinutes ? value : defaultTtlMinutes;
+}
 
-    let pushSecret = tokenGenerator.Generate(50);
+export function createChannelRouter({ config, database, sendPush }: RouteDependencies): express.Router {
+    const router = express.Router();
 
-    var createChannelQuery = '';
-    if (req.body.SubscriptionSecret === null || typeof req.body.SubscriptionSecret === 'undefined') {
+    router.delete('/', reject(405, 'DELETE not allowed.'));
+    router.get('/', reject(405, 'Not supported.'));
 
-        if (req.body.IconUrl === null || typeof req.body.IconUrl === 'undefined') {
-            createChannelQuery = 'INSERT INTO channel (name, push_secret) VALUES (?,?)';
-            createChannelQuery = mysql.format(createChannelQuery, [req.body.Name, pushSecret]);
+    router.post('/', asyncHandler(async (req, res) => {
+        requireJsonContent(req);
+        const body = bodyOf(req);
+        const name = requiredString(body, 'Name', 400, 'Missing desired Name');
+        authorizeChannelAdministration(body, config);
+        requireMaximumLength(name, 50, 'Maximum supported length for channel name is 50 characters');
+        if (!channelNamePattern.test(name)) {
+            throw new HttpError(403, 'Name contains illegal characters, only a-Z and 0-9 are allowed');
         }
-        else {
-            if (req.body.IconUrl.length > 200) {
-                req.connection.release();
-                res.status(400).json({ 'Error': 'Maximum supported length for icon URL is 200 characters' }).end();
-                return;
+        const subscriptionSecret = optionalString(body, 'SubscriptionSecret');
+        requireMaximumLength(subscriptionSecret, 40, 'Maximum supported length for subscription secret is 40 characters');
+        const iconUrl = optionalString(body, 'IconUrl');
+        requireMaximumLength(iconUrl, 200, 'Maximum supported length for icon URL is 200 characters');
+
+        const pushSecret = generateToken(50);
+        try {
+            await database.query<WriteResult>(
+                'INSERT INTO channel (name, push_secret, subscription_secret, icon_url) VALUES (?, ?, ?, ?)',
+                [name, pushSecret, subscriptionSecret ?? null, iconUrl ?? null]);
+        }
+        catch (error) {
+            if (error instanceof DatabaseError && error.isDuplicateKey) {
+                throw new HttpError(409, 'Channel already exists');
             }
-
-            createChannelQuery = 'INSERT INTO channel (name, push_secret, icon_url) VALUES (?,?,?)';
-            createChannelQuery = mysql.format(createChannelQuery, [req.body.Name, pushSecret, req.body.IconUrl]);
+            throw error;
         }
 
-    }
-    else {
-        if (req.body.SubscriptionSecret.length > 40) {
-            req.connection.release();
-            res.status(400).json({ 'Error': 'Maximum supported length for subscription secret is 40 characters' }).end();
-            return;
+        res.status(201).json({ Message: 'Channel created.', PushSecret: pushSecret });
+    }));
+
+    router.post('/:name/push', asyncHandler(async (req, res) => {
+        requireJsonContent(req);
+        const name = routeParameter(req, 'name');
+        const body = bodyOf(req);
+        const content = requiredString(body, 'MessageContent', 400, 'Missing MessageContent');
+        const title = requiredString(body, 'MessageTitle', 400, 'Missing MessageTitle');
+        const pushSecret = requiredString(body, 'PushSecret', 401, 'Missing PushSecret');
+        const actionUrl = nonEmpty(optionalString(body, 'ActionUrl'));
+        const tag = nonEmpty(optionalString(body, 'MessageTag'));
+
+        const [channel] = await database.query<ChannelRow[]>(
+            'SELECT push_secret, icon_url FROM channel WHERE name = ?', [name]);
+        if (channel === undefined) {
+            throw new HttpError(400, 'Channel not existing');
+        }
+        if (!secretsEqual(pushSecret, channel.push_secret)) {
+            throw new HttpError(401, 'Invalid PushSecret');
         }
 
-        if (req.body.IconUrl === null || typeof req.body.IconUrl === 'undefined') {
-            createChannelQuery = 'INSERT INTO channel (name, push_secret, subscription_secret) VALUES (?, ?, ?)';
-            createChannelQuery = mysql.format(createChannelQuery, [req.body.Name, pushSecret, req.body.SubscriptionSecret]);
-        }
-        else {
-            if (req.body.IconUrl.length > 200) {
-                req.connection.release();
-                res.status(400).json({ 'Error': 'Maximum supported length for icon URL is 200 characters' }).end();
-                return;
-            }
+        await database.query<WriteResult>(
+            'UPDATE channel SET last_push_timestamp = CURRENT_TIMESTAMP WHERE name = ?', [name]);
+        const receivers = await database.query<ReceiverRow[]>(
+            'SELECT cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
+            [name]);
 
-            createChannelQuery = 'INSERT INTO channel (name, push_secret, subscription_secret, icon_url) VALUES (?, ?, ?, ?)';
-            createChannelQuery = mysql.format(createChannelQuery, [req.body.Name, pushSecret, req.body.SubscriptionSecret, req.body.IconUrl]);
-        }
+        const payload: NotificationPayload = {
+            title,
+            body: content,
+            timestamp: Date.now(),
+            requireInteraction: isPersistent(body.MessageIsPersistent),
+            badge: publicAssetUrl(config, 'badge.png'),
+            icon: nonEmpty(channel.icon_url ?? undefined),
+            tag,
+            actions: actionUrl === undefined ? undefined : [
+                { action: actionUrl, title: 'Details', icon: publicAssetUrl(config, 'details.png') },
+                { action: 'dismiss', title: 'Schließen', icon: publicAssetUrl(config, 'dismiss.png') }
+            ]
+        };
+        const result = await dispatch(sendPush, receivers.map(receiver => receiver.delivery_details), payload,
+            { TTL: ttlMinutes(body.MessageTtl) * 60 });
 
-    }
-
-    req.connection.query(createChannelQuery, function (err, result) {
-        req.connection.release();
-
-        if (err) {
-            res.status(500).json({ 'Error': 'Unknown database error' }).end();
-            return;
-        }
-        if (result.affectedRows === 0) {
-            res.status(400).json({ 'Error': 'Unable to create channel' }).end();
-            return;
-        }
-
-        res.status(201).json({ 'Message': 'Channel created.', 'PushSecret': pushSecret }).end();
-        return;
-    });
-});
-
-router.post('/:name/push', (req: any, res: express.Response) => {
-    if (req.headers['content-type'] !== 'application/json') {
-        req.connection.release();
-        res.status(406).json({ 'Error': 'Only type application/json supported' }).end();
-        return;
-    }
-    if (req.params.name === null || typeof req.params.name === 'undefined') {
-        req.connection.release();
-        res.status(400).json({ 'Error': 'Missing name' }).end();
-        return;
-    }
-    if (req.body.MessageContent === null || typeof req.body.MessageContent === 'undefined') {
-        req.connection.release();
-        res.status(400).json({ 'Error': 'Missing MessageContent' }).end();
-        return;
-    }
-    if (req.body.MessageTitle === null || typeof req.body.MessageTitle === 'undefined') {
-        req.connection.release();
-        res.status(400).json({ 'Error': 'Missing MessageTitle' }).end();
-        return;
-    }
-    if (req.body.PushSecret === null || typeof req.body.PushSecret === 'undefined') {
-        req.connection.release();
-        res.status(401).json({ 'Error': 'Missing PushSecret' }).end();
-        return;
-    }
-
-    var notificationIsPersistent = false;
-    if (req.body.MessageIsPersistent !== null && typeof req.body.MessageIsPersistent !== 'undefined') {
-        if (req.body.MessageIsPersistent || req.body.MessageIsPersistent === 'true') {
-            notificationIsPersistent = true;
-        }
-    }
-
-    const badgeurl = 'https://' + appConfig.applicationUrl + '/public/badge.png'
-    let ttlMinutes = 4320; //3 Tage
-    if (req.body.MessageTtl !== null && typeof req.body.MessageTtl === 'number') {
-        if (req.body.MessageTtl > 0 && req.body.MessageTtl < 40321) { //Maximum: 28 Tage
-            ttlMinutes = req.body.MessageTtl
-        }
-    }
-    let ttlSeconds = ttlMinutes * 60;
-    var pushOptions = {
-        TTL: ttlSeconds
-    }
-    let currentTimestamp = Math.floor(Date.now());
-
-    //1. Channel suchen
-    var getAffectedChannelQuery = 'SELECT push_secret, icon_url FROM channel WHERE name = ?';
-    getAffectedChannelQuery = mysql.format(getAffectedChannelQuery, req.params.name);
-    req.connection.query(getAffectedChannelQuery, function (err, channelRows) {
-        if (err) {
-            req.connection.release();
-            res.status(500).json({ 'Error': 'Unknown database error' }).end();
-            return;
-        }
-        if (channelRows.length === 0) {
-            req.connection.release();
-            res.status(400).json({ 'Error': 'Channel not existing' }).end();
-            return;
-        }
-        if (channelRows[0].push_secret !== req.body.PushSecret) {
-            req.connection.release();
-            res.status(401).json({ 'Error': 'Invalid PushSecret' }).end();
-            return;
-        }
-
-        //2. Channel-Timestamp aktualisieren
-        var updateChannelQuery = 'UPDATE channel SET last_push_timestamp = CURRENT_TIMESTAMP WHERE name = ?';
-        updateChannelQuery = mysql.format(updateChannelQuery, req.params.name);
-        req.connection.query(getAffectedChannelQuery, function (err, channelRows) {
-            if (err) {
-                req.connection.release();
-                res.status(500).json({ 'Error': 'Unknown database error' }).end();
-                return;
-            }
-            if (channelRows.length === 0) {
-                req.connection.release();
-                res.status(400).json({ 'Error': 'Channel not existing' }).end();
-                return;
-            }
-            if (channelRows[0].push_secret !== req.body.PushSecret) {
-                req.connection.release();
-                res.status(401).json({ 'Error': 'Invalid PushSecret' }).end();
-                return;
-            }
-
-            //3. Betroffene Subscriptions/Clients ermitteln
-            var getReceiversQuery = 'SELECT cl.delivery_details AS cl_delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?';
-            getReceiversQuery = mysql.format(getReceiversQuery, req.params.name);
-            req.connection.query(getReceiversQuery, function (err, receiverRows) {
-                req.connection.release();
-                if (err) {                    
-                    res.status(500).json({ 'Error': 'Unknown database error' }).end();
-                    return;
-                }
-
-                var payload;
-                if (channelRows[0].icon_url === null || typeof channelRows[0].icon_url === 'undefined' || channelRows[0].icon_url === '') {
-                    if (req.body.ActionUrl === null || typeof req.body.ActionUrl === 'undefined' || req.body.ActionUrl === '') {
-                        if (req.body.MessageTag === null || typeof req.body.MessageTag === 'undefined' || req.body.MessageTag === '') {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl
-                            };
-                        }
-                        else {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl,
-                                tag: req.body.MessageTag
-                            };
-                        }
-                    }
-                    else {
-                        if (req.body.MessageTag === null || typeof req.body.MessageTag === 'undefined' || req.body.MessageTag === '') {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl,                                
-                                actions: [
-                                    { action: req.body.ActionUrl, title: 'Details', icon: 'https://' + appConfig.applicationUrl + '/public/details.png' },
-                                    { action: 'dismiss', title: 'Schließen', icon: 'https://' + appConfig.applicationUrl + '/public/dismiss.png' }
-                                ]
-                            };
-                        }
-                        else {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl,
-                                tag: req.body.MessageTag,
-                                actions: [
-                                    { action: req.body.ActionUrl, title: 'Details', icon: 'https://' + appConfig.applicationUrl + '/public/details.png' },
-                                    { action: 'dismiss', title: 'Schließen', icon: 'https://' + appConfig.applicationUrl + '/public/dismiss.png' }
-                                ]
-                            };
-                        }
-                    }
-                }
-                else {
-                    if (req.body.ActionUrl === null || typeof req.body.ActionUrl === 'undefined' || req.body.ActionUrl === '') {
-                        if (req.body.MessageTag === null || typeof req.body.MessageTag === 'undefined' || req.body.MessageTag === '') {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,                                
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl,
-                                icon: channelRows[0].icon_url
-                            };
-                        }
-                        else {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl,
-                                icon: channelRows[0].icon_url,                                
-                                tag: req.body.MessageTag
-                            };
-                        }
-                    }
-                    else {
-                        if (req.body.MessageTag === null || typeof req.body.MessageTag === 'undefined' || req.body.MessageTag === '') {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,                                
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl,
-                                icon: channelRows[0].icon_url,
-                                actions: [
-                                    { action: req.body.ActionUrl, title: 'Details', icon: 'https://' + appConfig.applicationUrl + '/public/details.png' },
-                                    { action: 'dismiss', title: 'Schließen', icon: 'https://' + appConfig.applicationUrl + '/public/dismiss.png' }
-                                ]
-                            };
-                        }
-                        else {
-                            payload = {
-                                title: req.body.MessageTitle,
-                                body: req.body.MessageContent,
-                                timestamp: currentTimestamp,                                
-                                requireInteraction: notificationIsPersistent,
-                                badge: badgeurl,
-                                icon: channelRows[0].icon_url,
-                                tag: req.body.MessageTag,
-                                actions: [
-                                    { action: req.body.ActionUrl, title: 'Details', icon: 'https://' + appConfig.applicationUrl + '/public/details.png' },
-                                    { action: 'dismiss', title: 'Schließen', icon: 'https://' + appConfig.applicationUrl + '/public/dismiss.png' }
-                                ]
-                            };
-                        }
-                    }
-                }
-                var stringifiedPayload = JSON.stringify(payload);
-
-                var errorsCounter = 0;
-                var index;
-                for (index = 0; index < receiverRows.length; index++) {
-                    var receiverData = JSON.parse(receiverRows[index].cl_delivery_details);
-                    webpush.sendNotification(receiverData, stringifiedPayload, pushOptions).catch(error => {
-                        errorsCounter++;
-                        console.error('Error while sending push notification: ' + error.stack);
-                    })
-                }
-
-                var successfullySentCount = receiverRows.length - errorsCounter;
-                res.status(200).json({ 'Message': 'Push notifications sent.', 'Errors': errorsCounter, 'Successful': successfullySentCount, 'Total': receiverRows.length }).end();
-            });
+        res.status(200).json({
+            Message: 'Push notifications sent.',
+            Errors: result.errors,
+            Successful: result.successful,
+            Total: receivers.length
         });
-    });
-});
+    }));
 
-router.get('/:name/push', (req: any, res: express.Response) => {
-    req.connection.release();
-    res.status(405).json({ 'Error': 'GET not allowed.' }).end();
-    return;
-});
+    router.get('/:name/push', reject(405, 'GET not allowed.'));
+    router.delete('/:name/push', reject(405, 'DELETE not allowed.'));
 
-router.delete('/:name/push', (req: any, res: express.Response) => {
-    req.connection.release();
-    res.status(405).json({ 'Error': 'DELETE not allowed.' }).end();
-    return;
-});
+    router.delete('/:name', asyncHandler(async (req, res) => {
+        const name = routeParameter(req, 'name');
+        authorizeChannelAdministration(bodyOf(req), config);
 
-router.delete('/:name', (req: any, res: express.Response) => {
-    if (req.params.name === null || typeof req.params.name === 'undefined') {
-        req.connection.release();
-        res.status(400).json({ 'Error': 'Missing name' }).end();
-        return;
-    }
-    if (req.body.ChannelCreationSecret === null || typeof req.body.ChannelCreationSecret === 'undefined') {
-        req.connection.release();
-        res.status(401).json({ 'Error': 'Missing ChannelCreationSecret' }).end();
-        return;
-    }
-    if (req.body.ChannelCreationSecret !== appConfig.channelcreationsecret) {
-        req.connection.release();
-        res.status(401).json({ 'Error': 'Invalid ChannelCreationSecret' }).end();
-        return;
-    }
-
-    var query = 'DELETE FROM channel WHERE name = ?';
-    query = mysql.format(query, req.params.name);
-
-    req.connection.query(query, function (err, result) {
-        req.connection.release();
-
-        if (err) {
-            res.status(500).json({ 'Error': 'Unknown database error' }).end();
-            return;
-        }
-
+        const result = await database.query<WriteResult>('DELETE FROM channel WHERE name = ?', [name]);
         if (result.affectedRows === 0) {
-            res.status(410).json({ 'Error': 'Unable to delete channel, because it is already deleted' });
-            return;
+            throw new HttpError(410, 'Unable to delete channel, because it is already deleted');
         }
+        res.status(200).json({ Message: 'Channel successfully deleted.' });
+    }));
 
-        res.status(200).json({ 'Message': 'Channel successfully deleted.' });
-    });
-});
+    router.get('/:name', reject(501, 'Not supported.'));
+    router.post('/:name', reject(405, 'POST not allowed.'));
 
-router.get('/:name', (req: any, res: express.Response) => {
-    req.connection.release();
-    res.status(501).json({ 'Error': 'Not supported.' }).end();
-    return;
-});
+    router.put('/:name', asyncHandler(async (req, res) => {
+        requireJsonContent(req);
+        const name = routeParameter(req, 'name');
+        const body = bodyOf(req);
+        authorizeChannelAdministration(body, config);
+        const iconUrl = optionalString(body, 'IconUrl');
+        requireMaximumLength(iconUrl, 200, 'Maximum supported length for IconUrl is 200 characters');
+        const subscriptionSecret = optionalString(body, 'SubscriptionSecret');
+        requireMaximumLength(subscriptionSecret, 40, 'Maximum supported length for SubscriptionSecret is 40 characters');
 
-router.post('/:name', (req: any, res: express.Response) => {
-    req.connection.release();
-    res.status(405).json({ 'Error': 'POST not allowed.' }).end();
-    return;
-});
-
-router.put('/:name', (req: any, res: express.Response) => {
-    var type = req.headers['content-type'];
-    if (type !== 'application/json') {
-        req.connection.release();
-        res.status(406).json({ 'Error': 'Only type application/json supported' }).end();
-        return;
-    }
-    if (req.params.name === null || typeof req.params.name === 'undefined') {
-        req.connection.release();
-        res.status(400).json({ 'Error': 'Missing name' }).end();
-        return;
-    }
-    if (req.body.ChannelCreationSecret === null || typeof req.body.ChannelCreationSecret === 'undefined') {
-        req.connection.release();
-        res.status(401).json({ 'Error': 'Missing ChannelCreationSecret' }).end();
-        return;
-    }
-    if (req.body.ChannelCreationSecret !== appConfig.channelcreationsecret) {
-        req.connection.release();
-        res.status(401).json({ 'Error': 'Invalid ChannelCreationSecret' }).end();
-        return;
-    }
-
-    var updateChannelQUery;
-    if (req.body.IconUrl !== null && typeof req.body.IconUrl !== 'undefined') {
-        if (req.body.IconUrl.length > 200) {
-            req.connection.release();
-            res.status(400).json({ 'Error': 'Maximum supported length for IconUrl is 200 characters' }).end();
-            return;
-        }
-
-        if (req.body.SubscriptionSecret !== null && typeof req.body.SubscriptionSecret !== 'undefined') {
-            if (req.body.SubscriptionSecret.length > 40) {
-                req.connection.release();
-                res.status(400).json({ 'Error': 'Maximum supported length for SubscriptionSecret is 40 characters' }).end();
-                return;
-            }
-            updateChannelQUery = 'UPDATE channel SET icon_url = ?, subscription_secret = ? WHERE name = ?';
-            updateChannelQUery = mysql.format(updateChannelQUery, [req.body.IconUrl, req.body.SubscriptionSecret, req.params.name]);
-        }
-        else {
-            updateChannelQUery = 'UPDATE channel SET icon_url = ?, subscription_secret = NULL WHERE name = ?';
-            updateChannelQUery = mysql.format(updateChannelQUery, [req.body.IconUrl, req.params.name]);
-        }
-    }
-    else {
-        if (req.body.SubscriptionSecret !== null && typeof req.body.SubscriptionSecret !== 'undefined') {
-            if (req.body.SubscriptionSecret.length > 40) {
-                req.connection.release();
-                res.status(400).json({ 'Error': 'Maximum supported length for SubscriptionSecret is 40 characters' }).end();
-                return;
-            }
-            updateChannelQUery = 'UPDATE channel SET subscription_secret = ?, icon_url = NULL WHERE name = ?';
-            updateChannelQUery = mysql.format(updateChannelQUery, [req.body.SubscriptionSecret, req.params.name]);
-        }
-        else {
-            updateChannelQUery = 'UPDATE channel SET subscription_secret = NULL, icon_url = NULL WHERE name = ?';
-            updateChannelQUery = mysql.format(updateChannelQUery, req.params.name);
-        }
-    }
-
-    req.connection.query(updateChannelQUery, function (err, result) {
-        req.connection.release();
-
-        if (err) {
-            res.status(500).json({ 'Error': 'Unknown database error' }).end();
-            return;
-        }
-
+        // Omitted fields are cleared, as documented for this endpoint.
+        const result = await database.query<WriteResult>(
+            'UPDATE channel SET icon_url = ?, subscription_secret = ? WHERE name = ?',
+            [iconUrl ?? null, subscriptionSecret ?? null, name]);
         if (result.affectedRows === 0) {
-            res.status(404).json({ 'Error': 'No channel with this name present.' });
-            return;
+            throw new HttpError(404, 'No channel with this name present.');
         }
+        res.status(200).json({ Message: 'Channel successfully updated.' });
+    }));
 
-        res.status(200).json({ 'Message': 'Channel successfully updated.' });
-    });
-});
-
-export default router;
+    return router;
+}
