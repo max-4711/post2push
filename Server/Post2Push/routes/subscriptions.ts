@@ -31,6 +31,67 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
     router.delete('/', reject(405, 'DELETE not allowed.'));
     router.get('/', reject(405, 'GET not allowed.'));
 
+    /**
+     * @openapi
+     * /subscriptions:
+     *   post:
+     *     tags: [Subscriptions]
+     *     summary: Subscribe a client to a channel
+     *     description: |
+     *       If the client already subscribed the channel, the existing subscription token is returned.
+     *       In both cases a confirmation notification is sent to the client in the background.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [ChannelName, ClientToken]
+     *             properties:
+     *               ChannelName:
+     *                 type: string
+     *               ClientToken:
+     *                 type: string
+     *               ChannelSubscriptionSecret:
+     *                 type: string
+     *                 description: Required if the channel was created with a subscription secret.
+     *     responses:
+     *       '200':
+     *         description: The subscription already exists.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/SubscriptionToken'
+     *       '201':
+     *         description: Subscription created.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/SubscriptionToken'
+     *       '400':
+     *         description: Missing or invalid parameter, or the channel or client does not exist.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '401':
+     *         $ref: '#/components/responses/Unauthorized'
+     *       '406':
+     *         $ref: '#/components/responses/NotAcceptable'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     * components:
+     *   schemas:
+     *     SubscriptionToken:
+     *       type: object
+     *       required: [Message, SubscriptionToken]
+     *       properties:
+     *         Message:
+     *           type: string
+     *         SubscriptionToken:
+     *           type: string
+     *           description: Token for deleting this subscription.
+     */
     router.post('/', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const body = bodyOf(req);
@@ -101,6 +162,35 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
     router.post('/:token', reject(501, 'POST not allowed.'));
     router.get('/:token', reject(405, 'GET not allowed.'));
 
+    /**
+     * @openapi
+     * /subscriptions/{token}:
+     *   delete:
+     *     tags: [Subscriptions]
+     *     summary: Delete a subscription
+     *     parameters:
+     *       - name: token
+     *         in: path
+     *         required: true
+     *         description: Token identifying the subscription.
+     *         schema:
+     *           type: string
+     *     responses:
+     *       '200':
+     *         description: Subscription deleted.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Message'
+     *       '410':
+     *         description: The subscription does not exist (anymore).
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.delete('/:token', asyncHandler(async (req, res) => {
         const token = routeParameter(req, 'token');
         const result = await database.query<WriteResult>('DELETE FROM subscription WHERE token = ?', [token]);

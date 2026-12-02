@@ -261,7 +261,7 @@ async function updateExistingEndpoints() {
         return;
     }
 
-    var tokensList = JSON.parse(cookie); //Um Kompatibilität bei Migration zu wahren: 1. Token ist Client-Token, alle folgenden sind Subscription-Tokens
+    var tokensList = JSON.parse(cookie); // Kept for migration compatibility: the first token is the client token, all following ones are subscription tokens
 
     if (tokensList === null || typeof tokensList === 'undefined' || tokensList.length === 0) {
         console.log('No tokens in cookie -> endpoint needs to be registered.');

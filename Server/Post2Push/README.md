@@ -18,18 +18,50 @@ channel's push API. MySQL stores channels, clients, and subscriptions.
 | `helpers/tokens.ts` | Cryptographically random tokens and constant-time secret comparison |
 | `config/` | Runtime configuration from environment variables |
 | `public/` | Browser pages, JavaScript client, service worker, and assets |
-| `scripts/` | Deployment packaging and configuration/deployment tests |
-| `test/` | API tests against a fake database and push sender |
-| `../../Database/init.sql` | Legacy schema initialization SQL |
-| `../../api_endpoints.md` | Legacy API reference; some descriptions are outdated |
+| `scripts/` | Deployment packaging, OpenAPI generation, and configuration/deployment tests |
+| `test/` | API and API-documentation tests against a fake database and push sender |
+| `Dockerfile` | Container image of the application |
+| `../../docker-compose.yml` | Local environment: application plus MariaDB |
+| `../../Database/init.sql` | Idempotent schema initialization SQL |
 
 Backend application sources are strict TypeScript; browser scripts, tests, and
 Node tooling scripts are currently JavaScript. Compiled backend output goes into `dist`.
 Contributor guidance and modernization findings are in
 [`../../AGENTS.md`](../../AGENTS.md).
 
-**Do not run `Database/init.sql` against an existing installation:** it starts by
-dropping the subscription, channel, and client tables.
+`Database/init.sql` only creates missing tables (and the `TestChannel`), so it is
+safe to run against an existing installation; it does not migrate existing tables.
+Fresh installations store tokens and secrets with a binary (case-sensitive) ASCII
+collation and text as `utf8mb4`.
+
+## API documentation
+
+The API reference is generated during `npm run build` from the `@openapi`
+annotations next to the route handlers (`routes/*.ts`) and validated against the
+OpenAPI 3.1 schema; an invalid document fails the build. The output is published
+with the application:
+
+- `/<BASE_ROUTE>/public/api/`: interactive reference (Swagger UI)
+- `/<BASE_ROUTE>/public/api/openapi.json`: OpenAPI document
+
+CI also uploads `openapi.json` as a build artifact for every branch.
+
+## Docker environment
+
+`docker-compose.yml` in the repository root starts the application and a MariaDB
+11.4 database initialized with `Database/init.sql`:
+
+```sh
+cp .env.example .env    # fill in secrets and VAPID keys (npx web-push generate-vapid-keys)
+docker compose up --build
+```
+
+The API is then available at `http://localhost:60000/post2push/`. The container
+configures the public files from `APP_URL`, `BASE_ROUTE`, and `VAPID_PUBLIC_KEY`
+at startup. The application serves plain HTTP; browser pages and clients call
+`https://APP_URL`, so subscribing from a browser requires a TLS reverse proxy in
+front of the container. The database uses MariaDB because the `mysql` driver does
+not support MySQL 8's default `caching_sha2_password` authentication.
 
 ## Branching model
 
@@ -43,7 +75,8 @@ dropping the subscription, channel, and client tables.
 
 `.github/workflows/ci.yml` builds and tests every pushed branch and every pull
 request targeting `master` or `release`, using Node 24 LTS, a locked local
-TypeScript compiler, and `npm ci`. After successful checks on `release`, it creates a deployment artifact containing
+TypeScript compiler, and `npm ci`. It also checks that the Docker image builds.
+After successful checks on `release`, it creates a deployment artifact containing
 `deploy.zip`, with compiled JavaScript, configured public files, and production
 dependencies. It then uploads the ZIP over SSH/SCP, extracts it into the existing
 cPanel application directory, protects `config` from HTTP access, and requests a
@@ -116,7 +149,8 @@ environment variables in cPanel's application settings before deploying:
 | `APP_URL` | `deployment.appUrl` | Same hostname/path used by CI, without scheme/trailing slash |
 
 Also set `NODE_ENV=production` and, if needed, `PORT` (otherwise 60000).
-MySQL still uses `localhost:3306`, as in the Azure configuration. The existing
+The database is reached at `DATABASE_HOST` (default `localhost`) and
+`DATABASE_PORT` (default `3306`). The existing
 database/schema and reverse proxy must remain available; CI does not provision
 them. Protect host-side environment files and never commit them or upload them as
 artifacts. A `.env` file is not loaded automatically.
@@ -148,12 +182,12 @@ npm test
 ```
 
 The tests cover runtime configuration, public-file packaging, mocked SSH
-deployment, and the HTTP API against a fake database and push sender. They do not
-exercise a real MySQL server or actual Web Push delivery. `npm test` uses compiled configuration modules, so build first.
+deployment, the HTTP API against a fake database and push sender, and the
+generated API documentation (validity and agreement with the registered routes).
+They do not exercise a real database or actual Web Push delivery; use the Docker
+environment for that. `npm test` uses compiled configuration modules, so build first.
 There is currently no lint script.
 
 For packaging, supply the three public variables above, run `npm run package`,
 then `npm ci --omit=dev --ignore-scripts --prefix dist`. The `dist` directory is
-the ZIP's root. The old Azure pipeline files are retained only for reference;
-their server-secret substitution steps are no longer compatible with this
-runtime configuration.
+the ZIP's root.

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node app",
-    "build": "tsc --outDir dist --sourceMap false",
+    "build": "tsc --outDir dist --sourceMap false && node scripts/openapi.mjs",
     "test": "node --test scripts/*.test.mjs test/*.test.mjs",
     "package": "node scripts/package.mjs"
   },
@@ -22,10 +22,16 @@
     "web-push": "^3.3.3"
   },
   "devDependencies": {
+    "@apidevtools/swagger-parser": "13.1.0",
     "@types/express": "^4.0.37",
     "@types/mysql": "^2.15.28",
     "@types/node": "^24.0.0",
     "@types/web-push": "^3.6.4",
+    "swagger-jsdoc": "6.2.8",
+    "swagger-ui-dist": "5.36.0",
     "typescript": "5.9.3"
+  },
+  "scarfSettings": {
+    "enabled": false
   }
 }

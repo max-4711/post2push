@@ -35,12 +35,35 @@ jobs:
           cache: npm
           cache-dependency-path: Server/Post2Push/package-lock.json
       - run: npm ci
-      - run: npm run build
+      - name: Build (compiles TypeScript and generates the OpenAPI specification)
+        run: npm run build
       - run: npm test
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: openapi-${{ github.sha }}
+          path: Server/Post2Push/dist/public/api/openapi.json
+          if-no-files-found: error
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: docker build --pull --tag post2push:ci Server/Post2Push
+      - run: docker compose config --quiet
+        env:
+          DATABASE_PASSWORD: ci
+          CHANNEL_CREATION_SECRET: ci
+          VAPID_PUBLIC_KEY: ci
+          VAPID_PRIVATE_KEY: ci
+          VAPID_CONTACT_INFO: ci@example.com
 
   package:
     name: Package and deploy
-    needs: build
+    needs: [build, docker]
     if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10

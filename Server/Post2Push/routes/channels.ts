@@ -37,6 +37,70 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
     router.delete('/', reject(405, 'DELETE not allowed.'));
     router.get('/', reject(405, 'Not supported.'));
 
+    /**
+     * @openapi
+     * /channels:
+     *   post:
+     *     tags: [Channels]
+     *     summary: Create a channel
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             allOf:
+     *               - $ref: '#/components/schemas/ChannelAdministration'
+     *               - type: object
+     *                 required: [Name]
+     *                 properties:
+     *                   Name:
+     *                     type: string
+     *                     maxLength: 50
+     *                     pattern: '^[0-9a-zA-Z]+$'
+     *                     description: Desired channel name, which also uniquely identifies the channel.
+     *                   SubscriptionSecret:
+     *                     type: string
+     *                     maxLength: 40
+     *                     description: Secret required to subscribe. Without it, anyone can subscribe.
+     *                   IconUrl:
+     *                     type: string
+     *                     maxLength: 200
+     *                     description: Image shown in the channel's notifications.
+     *     responses:
+     *       '201':
+     *         description: Channel created.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               required: [Message, PushSecret]
+     *               properties:
+     *                 Message:
+     *                   type: string
+     *                 PushSecret:
+     *                   type: string
+     *                   description: Secret required to push messages to the channel. Store it; it cannot be retrieved later.
+     *       '400':
+     *         $ref: '#/components/responses/BadRequest'
+     *       '401':
+     *         $ref: '#/components/responses/Unauthorized'
+     *       '403':
+     *         description: The name contains characters other than a-z, A-Z and 0-9.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '406':
+     *         $ref: '#/components/responses/NotAcceptable'
+     *       '409':
+     *         description: A channel with this name already exists.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.post('/', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const body = bodyOf(req);
@@ -67,6 +131,92 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         res.status(201).json({ Message: 'Channel created.', PushSecret: pushSecret });
     }));
 
+    /**
+     * @openapi
+     * /channels/{name}/push:
+     *   post:
+     *     tags: [Channels]
+     *     summary: Push a notification to all subscribers
+     *     description: |
+     *       Sends a notification to every client subscribed to the channel and waits until all push
+     *       services have responded. The counts only reflect acceptance by the push services, not
+     *       delivery to devices. Clients accepted by their push service are marked as active. If a
+     *       push service reports HTTP 404 or 410 for a client's endpoint, that client and all of its
+     *       subscriptions are removed; other delivery failures keep the client.
+     *     parameters:
+     *       - name: name
+     *         in: path
+     *         required: true
+     *         description: Name of the target push channel.
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [MessageTitle, MessageContent, PushSecret]
+     *             properties:
+     *               MessageTitle:
+     *                 type: string
+     *               MessageContent:
+     *                 type: string
+     *               PushSecret:
+     *                 type: string
+     *                 description: Secret returned on channel creation.
+     *               MessageIsPersistent:
+     *                 oneOf:
+     *                   - type: boolean
+     *                   - type: string
+     *                     enum: ['true', 'false']
+     *                 default: false
+     *                 description: Keeps the notification visible until the user interacts with it. Not supported by all receivers.
+     *               ActionUrl:
+     *                 type: string
+     *                 description: Adds a "Details" button that opens this URL. Not supported by all receivers.
+     *               MessageTtl:
+     *                 type: number
+     *                 exclusiveMinimum: 0
+     *                 maximum: 40320
+     *                 default: 4320
+     *                 description: Minutes the push service tries to deliver the notification while the receiver is offline. Out-of-range values fall back to the default.
+     *               MessageTag:
+     *                 type: string
+     *                 description: Notifications with the same tag replace each other instead of stacking.
+     *     responses:
+     *       '200':
+     *         description: Push notifications dispatched.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               required: [Message, Total, Successful, Errors]
+     *               properties:
+     *                 Message:
+     *                   type: string
+     *                 Total:
+     *                   type: integer
+     *                   description: Number of subscribed clients.
+     *                 Successful:
+     *                   type: integer
+     *                   description: Notifications accepted by the push services.
+     *                 Errors:
+     *                   type: integer
+     *                   description: Notifications rejected by the push services.
+     *       '400':
+     *         description: Missing or invalid parameter, or the channel does not exist.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '401':
+     *         $ref: '#/components/responses/Unauthorized'
+     *       '406':
+     *         $ref: '#/components/responses/NotAcceptable'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.post('/:name/push', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const name = routeParameter(req, 'name');
@@ -148,6 +298,43 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
     router.get('/:name/push', reject(405, 'GET not allowed.'));
     router.delete('/:name/push', reject(405, 'DELETE not allowed.'));
 
+    /**
+     * @openapi
+     * /channels/{name}:
+     *   delete:
+     *     tags: [Channels]
+     *     summary: Delete a channel and its subscriptions
+     *     parameters:
+     *       - name: name
+     *         in: path
+     *         required: true
+     *         description: Name of the target push channel.
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             $ref: '#/components/schemas/ChannelAdministration'
+     *     responses:
+     *       '200':
+     *         description: Channel deleted.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Message'
+     *       '401':
+     *         $ref: '#/components/responses/Unauthorized'
+     *       '410':
+     *         description: The channel does not exist (anymore).
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.delete('/:name', asyncHandler(async (req, res) => {
         const name = routeParameter(req, 'name');
         authorizeChannelAdministration(bodyOf(req), config);
@@ -162,6 +349,57 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
     router.get('/:name', reject(501, 'Not supported.'));
     router.post('/:name', reject(405, 'POST not allowed.'));
 
+    /**
+     * @openapi
+     * /channels/{name}:
+     *   put:
+     *     tags: [Channels]
+     *     summary: Update icon and subscription secret of a channel
+     *     description: Both values are replaced; omitted values are cleared.
+     *     parameters:
+     *       - name: name
+     *         in: path
+     *         required: true
+     *         description: Name of the target push channel.
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             allOf:
+     *               - $ref: '#/components/schemas/ChannelAdministration'
+     *               - type: object
+     *                 properties:
+     *                   SubscriptionSecret:
+     *                     type: string
+     *                     maxLength: 40
+     *                   IconUrl:
+     *                     type: string
+     *                     maxLength: 200
+     *     responses:
+     *       '200':
+     *         description: Channel updated.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Message'
+     *       '400':
+     *         $ref: '#/components/responses/BadRequest'
+     *       '401':
+     *         $ref: '#/components/responses/Unauthorized'
+     *       '404':
+     *         description: No channel with this name exists.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '406':
+     *         $ref: '#/components/responses/NotAcceptable'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.put('/:name', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const name = routeParameter(req, 'name');
