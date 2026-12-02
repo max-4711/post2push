@@ -89,6 +89,4 @@ The project began as a learning project; the backend had `.ts` files but used
   of known push-service hosts.
 - Push services answer 404/410 for expired subscriptions; such clients are never
   removed automatically.
-- `Post2Push.njsproj` (legacy Visual Studio project) still lists deleted files;
-  decide whether to update or remove it.
 - Channel creation for an existing name now returns 409 instead of 500.
