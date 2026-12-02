@@ -7,7 +7,7 @@ import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, nonEmpty, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken, secretsEqual } from '../helpers/tokens';
 import { dispatch, NotificationPayload } from '../push';
-import { authorizeChannelAdministration, publicAssetUrl, requireMaximumLength, RouteDependencies } from './shared';
+import { authorizeChannelAdministration, publicAssetUrl, removeExpiredClient, requireMaximumLength, RouteDependencies } from './shared';
 
 const channelNamePattern = /^[0-9a-zA-Z]+$/;
 const defaultTtlMinutes = 3 * 24 * 60;
@@ -19,6 +19,7 @@ interface ChannelRow {
 }
 
 interface ReceiverRow {
+    token: string;
     delivery_details: string;
 }
 
@@ -88,7 +89,7 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         await database.query<WriteResult>(
             'UPDATE channel SET last_push_timestamp = CURRENT_TIMESTAMP WHERE name = ?', [name]);
         const receivers = await database.query<ReceiverRow[]>(
-            'SELECT cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
+            'SELECT cl.token, cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
             [name]);
 
         const payload: NotificationPayload = {
@@ -106,6 +107,35 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         };
         const result = await dispatch(sendPush, receivers.map(receiver => receiver.delivery_details), payload,
             { TTL: ttlMinutes(body.MessageTtl) * 60 });
+
+        // Clients only contact the server when the user interacts with the page, so accepted
+        // deliveries are the only activity signal for passive subscribers (see the purge in base.ts).
+        const reachedReceivers = receivers.filter((_receiver, index) => result.accepted[index]);
+        const expiredReceivers = receivers.filter((_receiver, index) => result.expired[index]);
+        await Promise.all(expiredReceivers.map(async receiver => {
+            try {
+                await removeExpiredClient(database, receiver.token, receiver.delivery_details);
+            }
+            catch (error) {
+                // Preserve the completed push response, but make failed cleanup visible.
+                console.error('Unable to remove expired push client:', error);
+            }
+        }));
+        if (reachedReceivers.length > 0) {
+            try {
+                const endpointConditions = reachedReceivers
+                    .map(() => '(token = ? AND delivery_details_hash = SHA2(?, 256))')
+                    .join(' OR ');
+                const endpointValues = reachedReceivers.flatMap(receiver => [receiver.token, receiver.delivery_details]);
+                await database.query<WriteResult>(
+                    'UPDATE client SET modification_timestamp = CURRENT_TIMESTAMP WHERE ' + endpointConditions,
+                    endpointValues);
+            }
+            catch (error) {
+                // Notifications were already sent; report them rather than failing the request.
+                console.error('Unable to record client activity:', error);
+            }
+        }
 
         res.status(200).json({
             Message: 'Push notifications sent.',

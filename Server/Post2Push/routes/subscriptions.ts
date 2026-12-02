@@ -7,7 +7,7 @@ import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken, secretsEqual } from '../helpers/tokens';
 import { NotificationPayload, sendInBackground } from '../push';
-import { publicAssetUrl, RouteConfig, RouteDependencies } from './shared';
+import { publicAssetUrl, removeExpiredClient, RouteConfig, RouteDependencies } from './shared';
 
 const confirmationTtlSeconds = 3600;
 
@@ -45,9 +45,18 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
                 'SELECT delivery_details FROM client WHERE token = ?', [clientToken]);
             res.status(200).json({ Message: 'Subscription already present!', SubscriptionToken: existing.token });
             if (client !== undefined) {
-                sendInBackground(sendPush, client.delivery_details,
+                void sendInBackground(sendPush, client.delivery_details,
                     confirmation(config, 'Es funktioniert, du hast ' + channelName + ' abonniert. Wirklich.'),
-                    { TTL: confirmationTtlSeconds });
+                    { TTL: confirmationTtlSeconds }).then(async result => {
+                        if (result.expired[0]) {
+                            try {
+                                await removeExpiredClient(database, clientToken, client.delivery_details);
+                            }
+                            catch (error) {
+                                console.error('Unable to remove expired push client:', error);
+                            }
+                        }
+                    });
             }
             return;
         }
@@ -75,9 +84,18 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
             [subscriptionToken, channelName, clientToken]);
 
         res.status(201).json({ Message: 'Subscription created', SubscriptionToken: subscriptionToken });
-        sendInBackground(sendPush, client.delivery_details,
+        void sendInBackground(sendPush, client.delivery_details,
             confirmation(config, 'Es funktioniert, du hast ' + channelName + ' abonniert.'),
-            { TTL: confirmationTtlSeconds });
+            { TTL: confirmationTtlSeconds }).then(async result => {
+                if (result.expired[0]) {
+                    try {
+                        await removeExpiredClient(database, clientToken, client.delivery_details);
+                    }
+                    catch (error) {
+                        console.error('Unable to remove expired push client:', error);
+                    }
+                }
+            });
     }));
 
     router.post('/:token', reject(501, 'POST not allowed.'));

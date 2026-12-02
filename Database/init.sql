@@ -17,7 +17,7 @@ CREATE TABLE `client`
       `name`                    VARCHAR(50)     NULL COMMENT 'Optionaler Anzeigename dieses Clients',
       `delivery_details`        TEXT            NOT NULL COMMENT 'JSON-Objekt mit allen Informationen, die benötigt werden, um Push-Benachrichtigungen an den Client zuzustellen',
       `delivery_details_hash`   CHAR(64)        NOT NULL COMMENT 'SHA2-Hash von delivery_details zwecks Uniqueness-Prüfung',
-      `modification_timestamp`  TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Zeitpunkt, an der Datensatz zuletzt bearbeitet wurde',
+      `modification_timestamp`  TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Zeitpunkt der letzten Aktivität (Registrierung, Aktualisierung oder erfolgreich angenommener Push)',
       PRIMARY KEY (`token`)
     ) ENGINE = InnoDB COMMENT = 'Enthält sämtliche Clients';
 

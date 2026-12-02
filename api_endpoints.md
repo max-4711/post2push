@@ -16,9 +16,9 @@ __Description:__ Can be used as indicator for availability of the post2push serv
 ## DELETE /
 __Description:__ 
 The following database entries will be deleted:
-* Subscriptions with delivery details not updated for 3 years
+* Subscriptions of clients without activity for 3 years (activity: registration, update via PUT /clients/:token, or a push notification accepted by the push service)
 * Subscriptions of the TestChannel
-* Channels not used for at least 365 (and their subscriptions), except the TestChannel
+* Channels not used for at least 365 days (and their subscriptions), except the TestChannel. A channel with no push is considered unused from its creation date.
 * Clients with no subscriptions and last modification more than 1 day in the past.
 
 __Parameters:__
@@ -99,6 +99,10 @@ __Returns:__
 
 __Remarks:__
 The response contains `Total` (number of subscribed clients), `Successful`, and `Errors`. The server waits for all push notification providers to respond before answering. Please note that these numbers only reference acceptance by the push notification provider, not delivery to the device.
+
+If a push provider reports HTTP 404 or 410 for a client's endpoint, that client and
+all of its channel subscriptions are removed. Other delivery failures do not remove
+the client.
 
 
 <br /><br />
