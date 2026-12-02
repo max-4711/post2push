@@ -65,6 +65,10 @@ app.set('port', port);
 console.log("Listening on port " + port);
 
 var server = app.listen(app.get('port'), function () {
-    debug('Express server listening on port ' + server.address().port);
+    const address = server.address();
+    if (address === null) {
+        throw new Error('Server started without a listening address.');
+    }
+    debug('Express server listening on ' + (typeof address === 'string' ? address : address.port));
     console.log("Startup complete.");
 });

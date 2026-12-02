@@ -1,0 +1,86 @@
+name: CI and deploy
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: Server/Post2Push
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Server/Post2Push/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm test
+
+  package:
+    name: Package and deploy
+    needs: build
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    defaults:
+      run:
+        working-directory: Server/Post2Push
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: Server/Post2Push/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Configure public files
+        run: npm run package
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          BASE_ROUTE: ${{ vars.BASE_ROUTE }}
+          VAPID_PUBLIC_KEY: ${{ vars.VAPID_PUBLIC_KEY }}
+      - name: Install production dependencies
+        run: npm ci --omit=dev --ignore-scripts --prefix dist
+      - name: Create deploy.zip
+        run: |
+          mkdir -p "$RUNNER_TEMP/post2push-artifact"
+          cd dist
+          zip -qr "$RUNNER_TEMP/post2push-artifact/deploy.zip" .
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: post2push-${{ github.sha }}
+          path: ${{ runner.temp }}/post2push-artifact/deploy.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload and deploy over SSH
+        working-directory: .
+        run: bash .github/scripts/deploy.sh "$RUNNER_TEMP/post2push-artifact/deploy.zip"
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ vars.DEPLOY_PATH }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}

@@ -1,4 +1,6 @@
-﻿class AppConfig {
+﻿import { requiredEnvironment } from './environment';
+
+class AppConfig {
     public channelcreationsecret: string;
     public publicVapidKey: string;
     public privateVapidKey: string;
@@ -7,12 +9,12 @@
     public applicationUrl: string;
 
     constructor() {
-        this.channelcreationsecret = 'PIPELINE_INSERT_CHANNELCREATIONSECRET';
-        this.publicVapidKey = "PIPELINE_INSERT_PUBLICVAPIDKEY";
-        this.privateVapidKey = "PIPELINE_INSERT_PRIVATEVAPIDKEY";
-        this.vapidContactInfo = "mailto:PIPELINE_INSERT_VAPIDCONTACTINFO";
-        this.baseRoute = "/PIPELINE_INSERT_BASEROUTE";
-        this.applicationUrl = "PIPELINE_INSERT_APP_URL";
+        this.channelcreationsecret = requiredEnvironment('CHANNEL_CREATION_SECRET');
+        this.publicVapidKey = requiredEnvironment('VAPID_PUBLIC_KEY');
+        this.privateVapidKey = requiredEnvironment('VAPID_PRIVATE_KEY');
+        this.vapidContactInfo = "mailto:" + requiredEnvironment('VAPID_CONTACT_INFO');
+        this.baseRoute = "/" + requiredEnvironment('BASE_ROUTE');
+        this.applicationUrl = requiredEnvironment('APP_URL');
     }
 }
 

@@ -1,4 +1,6 @@
-﻿class DbConfig {
+﻿import { requiredEnvironment } from './environment';
+
+class DbConfig {
     public host: string;
     public database: string;
     public user: string;
@@ -9,9 +11,9 @@
 
     constructor() {
         this.host = 'localhost';
-        this.database = 'PIPELINE_INSERT_DATABASE_NAME';
-        this.user = 'PIPELINE_INSERT_DATABASE_USER';
-        this.password = 'PIPELINE_INSERT_DATABASE_PASSWORD';
+        this.database = requiredEnvironment('DATABASE_NAME');
+        this.user = requiredEnvironment('DATABASE_USER');
+        this.password = requiredEnvironment('DATABASE_PASSWORD');
         this.port = 3306;
         this.connectionLimit = 20;
         this.waitForConnections = true;

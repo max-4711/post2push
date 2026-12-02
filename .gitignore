@@ -147,6 +147,7 @@ BenchmarkDotNet.Artifacts/
 project.lock.json
 project.fragment.lock.json
 artifacts/
+Server/Post2Push/dist/
 
 # StyleCop
 StyleCopReport.xml
