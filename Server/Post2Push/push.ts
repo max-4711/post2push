@@ -65,6 +65,8 @@ export function createWebPushSender(config: AppConfig): PushSender {
 export interface DispatchResult {
     successful: number;
     errors: number;
+    /** Per receiver, in input order: whether the push service accepted the message. */
+    accepted: boolean[];
 }
 
 /**
@@ -88,7 +90,7 @@ export async function dispatch(send: PushSender, storedReceivers: readonly strin
             console.error('Error while sending push notification:', result.reason);
         }
     }
-    return { successful: results.length - errors, errors };
+    return { successful: results.length - errors, errors, accepted: results.map(result => result.status === 'fulfilled') };
 }
 
 /** Fire-and-forget delivery for informational notifications that must not affect the response. */

@@ -20,8 +20,9 @@ export function createBaseRouter({ config, database }: RouteDependencies): expre
     router.delete('/', asyncHandler(async (req, res) => {
         authorizeChannelAdministration(bodyOf(req), config);
 
+        // A client's modification_timestamp records its last activity: registration, update, or accepted push.
         const subscriptions = await database.query<WriteResult>(
-            "DELETE FROM subscription WHERE creation_timestamp < (NOW() - INTERVAL 1095 DAY) OR channel_name = 'TestChannel'");
+            "DELETE s FROM subscription s INNER JOIN client c ON c.token = s.client_token WHERE c.modification_timestamp < (NOW() - INTERVAL 1095 DAY) OR s.channel_name = 'TestChannel'");
         const channels = await database.query<WriteResult>(
             "DELETE FROM channel WHERE last_push_timestamp < (NOW() - INTERVAL 365 DAY) AND name <> 'TestChannel'");
         const clients = await database.query<WriteResult>(

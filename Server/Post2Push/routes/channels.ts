@@ -19,6 +19,7 @@ interface ChannelRow {
 }
 
 interface ReceiverRow {
+    token: string;
     delivery_details: string;
 }
 
@@ -88,7 +89,7 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         await database.query<WriteResult>(
             'UPDATE channel SET last_push_timestamp = CURRENT_TIMESTAMP WHERE name = ?', [name]);
         const receivers = await database.query<ReceiverRow[]>(
-            'SELECT cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
+            'SELECT cl.token, cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
             [name]);
 
         const payload: NotificationPayload = {
@@ -106,6 +107,20 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         };
         const result = await dispatch(sendPush, receivers.map(receiver => receiver.delivery_details), payload,
             { TTL: ttlMinutes(body.MessageTtl) * 60 });
+
+        // Clients only contact the server when the user interacts with the page, so accepted
+        // deliveries are the only activity signal for passive subscribers (see the purge in base.ts).
+        const reachedTokens = receivers.filter((_receiver, index) => result.accepted[index]).map(receiver => receiver.token);
+        if (reachedTokens.length > 0) {
+            try {
+                await database.query<WriteResult>(
+                    'UPDATE client SET modification_timestamp = CURRENT_TIMESTAMP WHERE token IN (?)', [reachedTokens]);
+            }
+            catch (error) {
+                // Notifications were already sent; report them rather than failing the request.
+                console.error('Unable to record client activity:', error);
+            }
+        }
 
         res.status(200).json({
             Message: 'Push notifications sent.',

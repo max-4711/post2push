@@ -38,8 +38,10 @@ const pushRequest = { MessageTitle: 'Title', MessageContent: 'Content', PushSecr
 function channelDatabase(receivers) {
     return sql => {
         if (sql.startsWith('SELECT push_secret')) return [{ push_secret: 'push-secret', icon_url: null }];
-        if (sql.startsWith('UPDATE channel')) return { affectedRows: 1 };
-        if (sql.startsWith('SELECT cl.delivery_details')) return receivers.map(r => ({ delivery_details: JSON.stringify(r) }));
+        if (sql.startsWith('UPDATE')) return { affectedRows: 1 };
+        if (sql.startsWith('SELECT cl.token')) {
+            return receivers.map((r, index) => ({ token: 'client-' + index, delivery_details: JSON.stringify(r) }));
+        }
         throw new Error('Unexpected query: ' + sql);
     };
 }
@@ -58,7 +60,18 @@ test('pushing updates the channel timestamp and reports settled delivery results
     assert.equal(response.status, 200);
     assert.deepEqual(response.body, { Message: 'Push notifications sent.', Errors: 1, Successful: 1, Total: 2 });
     assert(queries.some(q => q.sql.includes('SET last_push_timestamp') && q.values[0] === 'news'));
+    const activity = queries.filter(q => q.sql.includes('client SET modification_timestamp'));
+    assert.deepEqual(activity.map(q => q.values), [[['client-0']]], 'only clients reached by the push count as active');
     assert.equal(sent[0].options.TTL, 600);
+});
+
+test('updating a client refreshes its activity timestamp even if its data is unchanged', async t => {
+    const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
+
+    assert.equal((await request('PUT', '/clients/token', { DeliveryDetails: deliveryDetails })).status, 200);
+    assert.equal((await request('PUT', '/clients/token', { DeliveryDetails: deliveryDetails, Name: 'Phone' })).status, 200);
+
+    assert(queries.every(q => q.sql.includes('modification_timestamp = CURRENT_TIMESTAMP')));
 });
 
 test('push payload honours optional fields and does not treat "false" as persistent', async t => {

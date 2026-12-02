@@ -16,7 +16,7 @@ __Description:__ Can be used as indicator for availability of the post2push serv
 ## DELETE /
 __Description:__ 
 The following database entries will be deleted:
-* Subscriptions with delivery details not updated for 3 years
+* Subscriptions of clients without activity for 3 years (activity: registration, update via PUT /clients/:token, or a push notification accepted by the push service)
 * Subscriptions of the TestChannel
 * Channels not used for at least 365 (and their subscriptions), except the TestChannel
 * Clients with no subscriptions and last modification more than 1 day in the past.

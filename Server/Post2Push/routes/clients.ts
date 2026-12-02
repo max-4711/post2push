@@ -88,10 +88,10 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
         try {
             result = name === undefined
                 ? await database.query<WriteResult>(
-                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256) WHERE token = ?',
+                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
                     [deliveryDetails, deliveryDetails, token])
                 : await database.query<WriteResult>(
-                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), name = ? WHERE token = ?',
+                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), name = ?, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
                     [deliveryDetails, deliveryDetails, name, token]);
         }
         catch (error) {
