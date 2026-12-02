@@ -67,6 +67,15 @@ export interface DispatchResult {
     errors: number;
     /** Per receiver, in input order: whether the push service accepted the message. */
     accepted: boolean[];
+    /** Per receiver, whether the push service says its subscription no longer exists. */
+    expired: boolean[];
+}
+
+function isExpiredSubscriptionError(error: unknown): boolean {
+    if (typeof error !== 'object' || error === null || !('statusCode' in error)) {
+        return false;
+    }
+    return error.statusCode === 404 || error.statusCode === 410;
 }
 
 /**
@@ -90,10 +99,15 @@ export async function dispatch(send: PushSender, storedReceivers: readonly strin
             console.error('Error while sending push notification:', result.reason);
         }
     }
-    return { successful: results.length - errors, errors, accepted: results.map(result => result.status === 'fulfilled') };
+    return {
+        successful: results.length - errors,
+        errors,
+        accepted: results.map(result => result.status === 'fulfilled'),
+        expired: results.map(result => result.status === 'rejected' && isExpiredSubscriptionError(result.reason))
+    };
 }
 
-/** Fire-and-forget delivery for informational notifications that must not affect the response. */
-export function sendInBackground(send: PushSender, storedReceiver: string, payload: NotificationPayload, options: PushOptions): void {
-    void dispatch(send, [storedReceiver], payload, options);
+/** Delivers informational notifications without making them part of the HTTP response. */
+export function sendInBackground(send: PushSender, storedReceiver: string, payload: NotificationPayload, options: PushOptions): Promise<DispatchResult> {
+    return dispatch(send, [storedReceiver], payload, options);
 }

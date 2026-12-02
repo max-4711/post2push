@@ -59,6 +59,14 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   `UPDATE` leaves the row's values unchanged. Browser clients only contact the
   server on user interaction, so accepted pushes are the only activity signal for
   passive subscribers.
+- The authorized purge removes channels inactive for 365 days; if a channel has
+  never been pushed to, its creation time is the activity baseline. `TestChannel`
+  is exempt.
+- A push-provider HTTP 404/410 means the client endpoint is expired: delete that
+  client conditionally on both its token and the rejected delivery-details hash.
+  The FK cascades removal to all its subscriptions. Do not remove clients for
+  other failures, and guard against deleting a client whose endpoint was updated
+  while the push request was in flight.
 
 ## Modernization status
 
@@ -94,14 +102,14 @@ The project began as a learning project; the backend had `.ts` files but used
 - Purge deleted subscriptions 3 years after *creation*, regardless of use, and
   client updates with unchanged data did not refresh `modification_timestamp`.
   Purge now uses client activity (see backend conventions).
+- Channels with `last_push_timestamp IS NULL` were never purged; cleanup now uses
+  the creation timestamp as their one-year age baseline.
+- Expired Web Push endpoints (provider HTTP 404/410) now remove their client row
+  and cascading subscriptions; temporary failures leave the client intact.
 
 ### Open follow-ups
 
 - **SSRF risk:** anyone can register a client whose endpoint the server then
   POSTs to. Endpoints are now restricted to `https:` URLs; consider an allowlist
   of known push-service hosts.
-- Push services answer 404/410 for expired subscriptions; such clients are never
-  removed automatically (they now age out after 3 years without activity).
-- Channels that were never pushed to (`last_push_timestamp` NULL) are never
-  purged.
 - Channel creation for an existing name now returns 409 instead of 500.

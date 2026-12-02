@@ -7,7 +7,7 @@ import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, nonEmpty, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken, secretsEqual } from '../helpers/tokens';
 import { dispatch, NotificationPayload } from '../push';
-import { authorizeChannelAdministration, publicAssetUrl, requireMaximumLength, RouteDependencies } from './shared';
+import { authorizeChannelAdministration, publicAssetUrl, removeExpiredClient, requireMaximumLength, RouteDependencies } from './shared';
 
 const channelNamePattern = /^[0-9a-zA-Z]+$/;
 const defaultTtlMinutes = 3 * 24 * 60;
@@ -110,11 +110,26 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
 
         // Clients only contact the server when the user interacts with the page, so accepted
         // deliveries are the only activity signal for passive subscribers (see the purge in base.ts).
-        const reachedTokens = receivers.filter((_receiver, index) => result.accepted[index]).map(receiver => receiver.token);
-        if (reachedTokens.length > 0) {
+        const reachedReceivers = receivers.filter((_receiver, index) => result.accepted[index]);
+        const expiredReceivers = receivers.filter((_receiver, index) => result.expired[index]);
+        await Promise.all(expiredReceivers.map(async receiver => {
             try {
+                await removeExpiredClient(database, receiver.token, receiver.delivery_details);
+            }
+            catch (error) {
+                // Preserve the completed push response, but make failed cleanup visible.
+                console.error('Unable to remove expired push client:', error);
+            }
+        }));
+        if (reachedReceivers.length > 0) {
+            try {
+                const endpointConditions = reachedReceivers
+                    .map(() => '(token = ? AND delivery_details_hash = SHA2(?, 256))')
+                    .join(' OR ');
+                const endpointValues = reachedReceivers.flatMap(receiver => [receiver.token, receiver.delivery_details]);
                 await database.query<WriteResult>(
-                    'UPDATE client SET modification_timestamp = CURRENT_TIMESTAMP WHERE token IN (?)', [reachedTokens]);
+                    'UPDATE client SET modification_timestamp = CURRENT_TIMESTAMP WHERE ' + endpointConditions,
+                    endpointValues);
             }
             catch (error) {
                 // Notifications were already sent; report them rather than failing the request.
