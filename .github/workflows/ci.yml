@@ -1,10 +1,12 @@
 name: CI and deploy
 
+# Branching model: feature branches -> master (integration) -> release (production).
+# Every branch and pull request is built and tested; only the release branch deploys.
 on:
   push:
-    branches: [master]
+    branches: ['**']
   pull_request:
-    branches: [master]
+    branches: [master, release]
   workflow_dispatch:
 
 permissions:
@@ -12,7 +14,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Never interrupt a running production deployment.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/release' }}
 
 jobs:
   build:
@@ -38,7 +41,7 @@ jobs:
   package:
     name: Package and deploy
     needs: build
-    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: production
