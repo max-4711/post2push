@@ -1,11 +1,12 @@
 # Created by https://www.gitignore.io/api/node,visualstudio
 # Edit at https://www.gitignore.io/?templates=node,visualstudio
 
-#JS-Dateien werden ja aus Typescript kompiliert und nicht selbst geschrieben!
+# JavaScript files are compiled from TypeScript and not written by hand.
 *.js
 *.js.map
-#Ausnahme: Im static-Ordner und im Dialogsystem
+# Exception: hand-written browser scripts in public/ and GUI/
 !**/public/*.js
+!Server/Post2Push/scripts/api-viewer/*.js
 !GUI/*.js
 
 ### Node ###

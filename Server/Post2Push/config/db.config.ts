@@ -1,4 +1,4 @@
-﻿import { requiredEnvironment } from './environment';
+import { optionalEnvironment, portEnvironment, requiredEnvironment } from './environment';
 
 class DbConfig {
     public host: string;
@@ -10,11 +10,11 @@ class DbConfig {
     public waitForConnections: boolean;
 
     constructor() {
-        this.host = 'localhost';
+        this.host = optionalEnvironment('DATABASE_HOST', 'localhost');
         this.database = requiredEnvironment('DATABASE_NAME');
         this.user = requiredEnvironment('DATABASE_USER');
         this.password = requiredEnvironment('DATABASE_PASSWORD');
-        this.port = 3306;
+        this.port = portEnvironment('DATABASE_PORT', 3306);
         this.connectionLimit = 20;
         this.waitForConnections = true;
     }

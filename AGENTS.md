@@ -15,8 +15,13 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   rewrite or new infrastructure without an explicit decision.
 - Preserve existing API routes, case-sensitive JSON field names, authentication
   requirements, response shapes, and database compatibility unless a behavior
-  change is explicitly agreed. `api_endpoints.md` is a legacy reference; confirm
-  its statements against the route implementations before relying on them.
+  change is explicitly agreed.
+- Document every API route in an `@openapi` JSDoc block directly above its
+  handler (shared components live in `routes/shared.ts`); the reference is
+  generated from these at build time. `test/openapi.test.mjs` fails if a documented
+  operation does not exist or an implemented route (other than fixed 405/501
+  rejections) is undocumented. Keep annotations accurate when behavior changes.
+- Write code comments, documentation, and the API reference in English.
 - Preserve existing browser registrations and stored tokens during client
   modernization. The `SubscriptionsCookie` JSON array stores the client token
   first, followed by subscription tokens.
@@ -51,6 +56,9 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   explicit, released connection.
 - Compare secrets with `secretsEqual`; generate tokens with `generateToken`.
 - Database column lengths (`Database/init.sql`) bound token and input lengths.
+  `init.sql` must stay idempotent and non-destructive (`CREATE TABLE IF NOT
+  EXISTS`, `INSERT IGNORE`); schema changes for existing installations need a
+  separate migration script.
 - Activity timestamps drive the purge endpoint (`DELETE /`), so writes must keep
   them current: `channel.last_push_timestamp` is set on every authorized push;
   `client.modification_timestamp` means *last activity* and is set explicitly on
@@ -113,3 +121,8 @@ The project began as a learning project; the backend had `.ts` files but used
   POSTs to. Endpoints are now restricted to `https:` URLs; consider an allowlist
   of known push-service hosts.
 - Channel creation for an existing name now returns 409 instead of 500.
+- User-facing notification texts are still German (`Schließen` action, subscription
+  confirmation `Es funktioniert, ...`); decide on the UI language before changing them.
+- The `mysql` driver cannot authenticate with MySQL 8's default
+  `caching_sha2_password`; the Docker environment therefore uses MariaDB. Migrating
+  to `mysql2` (step 4) removes this restriction.

@@ -10,6 +10,23 @@ import { authorizeChannelAdministration, RouteDependencies } from './shared';
 export function createBaseRouter({ config, database }: RouteDependencies): express.Router {
     const router = express.Router();
 
+    /**
+     * @openapi
+     * /:
+     *   get:
+     *     tags: [Service]
+     *     summary: Check availability
+     *     description: Indicates whether the service and its database connection are available.
+     *     responses:
+     *       '200':
+     *         description: Service and database are operational.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Message'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.get('/', asyncHandler(async (_req, res) => {
         await database.query('SELECT 1');
         res.status(200).json({ Message: 'post2push api operational.' });
@@ -17,6 +34,38 @@ export function createBaseRouter({ config, database }: RouteDependencies): expre
 
     router.post('/', reject(405, 'POST not allowed'));
 
+    /**
+     * @openapi
+     * /:
+     *   delete:
+     *     tags: [Service]
+     *     summary: Purge stale data
+     *     description: |
+     *       Deletes the following database entries:
+     *       * Subscriptions of clients without activity for 3 years (activity: registration,
+     *         update via `PUT /clients/{token}`, or a push notification accepted by the push service).
+     *       * All subscriptions of the `TestChannel`.
+     *       * Channels without a push for at least 365 days (and their subscriptions), except the
+     *         `TestChannel`. A channel that was never pushed to counts as unused since its creation.
+     *       * Clients without subscriptions whose last activity is more than one day ago.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             $ref: '#/components/schemas/ChannelAdministration'
+     *     responses:
+     *       '200':
+     *         description: Purge completed; the message contains the number of deleted rows.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Message'
+     *       '401':
+     *         $ref: '#/components/responses/Unauthorized'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.delete('/', asyncHandler(async (req, res) => {
         authorizeChannelAdministration(bodyOf(req), config);
 

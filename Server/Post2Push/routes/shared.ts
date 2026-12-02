@@ -6,6 +6,84 @@ import { HttpError } from '../http/errors';
 import { JsonObject, optionalString } from '../http/validation';
 import { secretsEqual } from '../helpers/tokens';
 
+/**
+ * @openapi
+ * components:
+ *   schemas:
+ *     Error:
+ *       type: object
+ *       required: [Error]
+ *       properties:
+ *         Error:
+ *           type: string
+ *           description: One sentence explaining what has gone wrong.
+ *     Message:
+ *       type: object
+ *       required: [Message]
+ *       properties:
+ *         Message:
+ *           type: string
+ *           description: Human-readable confirmation.
+ *     ChannelAdministration:
+ *       type: object
+ *       required: [ChannelCreationSecret]
+ *       properties:
+ *         ChannelCreationSecret:
+ *           type: string
+ *           description: Server secret (runtime variable `CHANNEL_CREATION_SECRET`) proving authorization to administer channels.
+ *     DeliveryDetails:
+ *       type: object
+ *       description: Web Push subscription as produced by the browser's `PushSubscription.toJSON()`. Stored verbatim.
+ *       required: [endpoint, keys]
+ *       properties:
+ *         endpoint:
+ *           type: string
+ *           format: uri
+ *           pattern: '^https://'
+ *         keys:
+ *           type: object
+ *           required: [p256dh, auth]
+ *           properties:
+ *             p256dh:
+ *               type: string
+ *             auth:
+ *               type: string
+ *     ClientInput:
+ *       type: object
+ *       required: [DeliveryDetails]
+ *       properties:
+ *         DeliveryDetails:
+ *           $ref: '#/components/schemas/DeliveryDetails'
+ *         Name:
+ *           type: string
+ *           maxLength: 50
+ *           description: Display name for this client. Not evaluated by the server.
+ *   responses:
+ *     BadRequest:
+ *       description: Missing, wrongly typed, or invalid parameter, or malformed JSON.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ *     Unauthorized:
+ *       description: Missing or invalid secret.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ *     NotAcceptable:
+ *       description: The request body is not `application/json` (parameters such as `charset` are allowed).
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ *     ServerError:
+ *       description: Database or other internal error.
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
+ */
 export type RouteConfig = Pick<AppConfig, 'channelcreationsecret' | 'applicationUrl' | 'baseRoute'>;
 
 export interface RouteDependencies {

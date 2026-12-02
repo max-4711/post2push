@@ -35,6 +35,50 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
     router.delete('/', reject(405, 'DELETE not allowed.'));
     router.get('/', reject(405, 'Not supported.'));
 
+    /**
+     * @openapi
+     * /clients:
+     *   post:
+     *     tags: [Clients]
+     *     summary: Register a client (push notification receiver)
+     *     description: Only one client can exist per delivery endpoint. Registering existing delivery details returns the token of the existing client.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             $ref: '#/components/schemas/ClientInput'
+     *     responses:
+     *       '200':
+     *         description: A client with these delivery details already exists.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/ClientToken'
+     *       '201':
+     *         description: Client registered.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/ClientToken'
+     *       '400':
+     *         $ref: '#/components/responses/BadRequest'
+     *       '406':
+     *         $ref: '#/components/responses/NotAcceptable'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     * components:
+     *   schemas:
+     *     ClientToken:
+     *       type: object
+     *       required: [Message, ClientToken]
+     *       properties:
+     *         Message:
+     *           type: string
+     *         ClientToken:
+     *           type: string
+     *           description: Token referencing this client.
+     */
     router.post('/', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const { deliveryDetails, name } = clientInput(bodyOf(req));
@@ -61,6 +105,35 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
         res.status(201).json({ Message: 'Client created.', ClientToken: clientToken });
     }));
 
+    /**
+     * @openapi
+     * /clients/{token}:
+     *   delete:
+     *     tags: [Clients]
+     *     summary: Delete a client and all of its subscriptions
+     *     parameters:
+     *       - name: token
+     *         in: path
+     *         required: true
+     *         description: Token uniquely identifying the client.
+     *         schema:
+     *           type: string
+     *     responses:
+     *       '200':
+     *         description: Client deleted.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Message'
+     *       '410':
+     *         description: The client does not exist (anymore).
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.delete('/:token', asyncHandler(async (req, res) => {
         const token = routeParameter(req, 'token');
         const result = await database.query<WriteResult>('DELETE FROM client WHERE token = ?', [token]);
@@ -70,6 +143,35 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
         res.status(200).json({ Message: 'Client successfully deleted.' });
     }));
 
+    /**
+     * @openapi
+     * /clients/{token}:
+     *   get:
+     *     tags: [Clients]
+     *     summary: List the subscriptions of a client
+     *     parameters:
+     *       - name: token
+     *         in: path
+     *         required: true
+     *         description: Token uniquely identifying the client.
+     *         schema:
+     *           type: string
+     *     responses:
+     *       '200':
+     *         description: Subscription tokens of the client (empty for unknown clients).
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               required: [Subscriptions]
+     *               properties:
+     *                 Subscriptions:
+     *                   type: array
+     *                   items:
+     *                     type: string
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.get('/:token', asyncHandler(async (req, res) => {
         const token = routeParameter(req, 'token');
         const subscriptions = await database.query<{ token: string }[]>(
@@ -79,6 +181,52 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
 
     router.post('/:token', reject(405, 'POST not allowed.'));
 
+    /**
+     * @openapi
+     * /clients/{token}:
+     *   put:
+     *     tags: [Clients]
+     *     summary: Update the delivery details and name of a client
+     *     description: Also records client activity, which protects its subscriptions from the purge.
+     *     parameters:
+     *       - name: token
+     *         in: path
+     *         required: true
+     *         description: Token uniquely identifying the client.
+     *         schema:
+     *           type: string
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             $ref: '#/components/schemas/ClientInput'
+     *     responses:
+     *       '200':
+     *         description: Client updated.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Message'
+     *       '400':
+     *         $ref: '#/components/responses/BadRequest'
+     *       '404':
+     *         description: No client with this token exists.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '406':
+     *         $ref: '#/components/responses/NotAcceptable'
+     *       '409':
+     *         description: The delivery details belong to another client; register a new client instead.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
     router.put('/:token', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const token = routeParameter(req, 'token');

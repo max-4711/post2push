@@ -1,5 +1,5 @@
 ﻿self.addEventListener('push', ev => {
-    const data = ev.data.json(); //.json() ist in diesem Fall KEIN Promise, sondern konventionelle Methode von PushMessageData!
+    const data = ev.data.json(); // PushMessageData.json() is synchronous here and does NOT return a Promise.
 
     if (data.icon === null || typeof data.icon === 'undefined' || data.icon === '') {
         if (data.actions === null || typeof data.actions === 'undefined') {
@@ -115,10 +115,10 @@ self.addEventListener('notificationclick', e => {
             clients.matchAll({ includeUncontrolled: true, type: 'window' }).then(windowClients => {
                 var actionUrl = action;
 
-                //Check auf schon offenes Fenster mit Ziel-URL
+                // Check whether a window with the target URL is already open
                 for (var i = 0; i < windowClients.length; i++) {
                     var client = windowClients[i];
-                    //Wenn ja, fokussieren
+                    // If so, focus it
                     if (client.url === actionUrl && 'focus' in client) {
                         return client.focus();
                     }

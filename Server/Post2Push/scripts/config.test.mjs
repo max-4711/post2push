@@ -50,12 +50,22 @@ test('server configuration loads runtime secrets literally and fails on missing 
         assert.equal(new AppConfig().baseRoute, '/notifications');
         assert.equal(new AppConfig().vapidContactInfo, 'mailto:admin@example.com');
         assert.equal(new DbConfig().password, environment.DATABASE_PASSWORD);
+        assert.equal(new DbConfig().host, 'localhost');
+        assert.equal(new DbConfig().port, 3306);
+        Object.assign(process.env, { DATABASE_HOST: 'db', DATABASE_PORT: '3307' });
+        assert.equal(new DbConfig().host, 'db');
+        assert.equal(new DbConfig().port, 3307);
+        for (const port of ['0', '65536', '33o6', '-1']) {
+            process.env.DATABASE_PORT = port;
+            assert.throws(() => new DbConfig(), /Invalid port in environment variable: DATABASE_PORT/);
+        }
+        process.env.DATABASE_PORT = '3306';
         delete process.env.VAPID_PRIVATE_KEY;
         assert.throws(() => new AppConfig(), /Missing required environment variable: VAPID_PRIVATE_KEY/);
         process.env.DATABASE_PASSWORD = ' ';
         assert.throws(() => new DbConfig(), /Missing required environment variable: DATABASE_PASSWORD/);
     } finally {
-        for (const name of Object.keys(environment)) {
+        for (const name of [...Object.keys(environment), 'DATABASE_HOST', 'DATABASE_PORT']) {
             if (original[name] === undefined) delete process.env[name];
             else process.env[name] = original[name];
         }
