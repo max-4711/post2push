@@ -60,8 +60,9 @@ set -euo pipefail
 umask 022
 cd "$1"
 unzip -tq deploy.zip
-mkdir -p config tmp
+mkdir -p config management tmp
 printf '%s\n' 'Require all denied' > config/.htaccess
+printf '%s\n' 'Require all denied' > management/.htaccess
 unzip -oq deploy.zip
 rm -f deploy.zip
 touch tmp/restart.txt

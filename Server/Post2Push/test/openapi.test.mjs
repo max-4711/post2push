@@ -9,10 +9,18 @@ const routers = {
     '': require('../dist/routes/base.js').createBaseRouter,
     '/channels': require('../dist/routes/channels.js').createChannelRouter,
     '/clients': require('../dist/routes/clients.js').createClientRouter,
-    '/subscriptions': require('../dist/routes/subscriptions.js').createSubscriptionRouter
+    '/subscriptions': require('../dist/routes/subscriptions.js').createSubscriptionRouter,
+    '/metrics': require('../dist/routes/metrics.js').createMetricsRouter,
+    '/manage': deps => {
+        const unused = () => { throw new Error('Documentation inspection must not invoke OIDC'); };
+        return require('../dist/routes/management.js').createManagementRouter(deps, {
+            login: unused, callback: unused, requireAdmin: unused, logout: unused
+        });
+    }
 };
 
 const dependencies = {
+    activity: { management: false, logging: false, metricsToken: 'docs-only' },
     config: { channelcreationsecret: 'secret', applicationUrl: 'push.example.com/p2p', baseRoute: '/p2p' },
     database: { query: async () => { throw new Error('No database in documentation tests'); } },
     sendPush: async () => {}

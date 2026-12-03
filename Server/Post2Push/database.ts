@@ -32,6 +32,7 @@ export class DatabaseError extends Error {
 
 export function createMysqlDatabase(config: DbConfig): Database {
     const pool = mysql.createPool({
+        charset: 'UTF8MB4_UNICODE_CI',
         connectionLimit: config.connectionLimit,
         host: config.host,
         database: config.database,

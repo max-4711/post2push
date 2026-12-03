@@ -5,10 +5,14 @@ import { createRateLimiting, defaultRateLimits, RateLimits } from './http/rate-l
 import { createBaseRouter } from './routes/base';
 import { createChannelRouter } from './routes/channels';
 import { createClientRouter } from './routes/clients';
+import { createManagementRouter } from './routes/management';
+import { createMetricsRouter } from './routes/metrics';
+import type { createAdminAuth } from './http/admin-auth';
 import type { RouteDependencies } from './routes/shared';
 import { createSubscriptionRouter } from './routes/subscriptions';
 
 export interface ApplicationDependencies extends RouteDependencies {
+    adminAuth?: ReturnType<typeof createAdminAuth>;
     /** Express `trust proxy` setting used to determine client addresses; undefined trusts no proxy. */
     trustProxy?: number | string;
     rateLimits?: RateLimits;
@@ -28,6 +32,14 @@ export function createApp(dependencies: ApplicationDependencies): express.Expres
         res.header('X-Content-Type-Options', 'nosniff');
         res.header('X-Frame-Options', 'DENY');
         res.header('Referrer-Policy', 'no-referrer');
+        next();
+    });
+    if (dependencies.activity?.management) {
+        if (!dependencies.adminAuth) throw new Error('Management requires OIDC authentication');
+        app.use(baseRoute + '/manage', createManagementRouter(dependencies, dependencies.adminAuth));
+    }
+    if (dependencies.activity?.metricsToken) app.use(baseRoute + '/metrics', createMetricsRouter(dependencies));
+    app.use((_req, res, next) => {
         res.header('Access-Control-Allow-Origin', '*');
         res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
         res.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, PUT, PATCH, OPTIONS, HEAD');

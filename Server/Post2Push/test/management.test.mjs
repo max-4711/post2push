@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { JSDOM } from 'jsdom';
+import { createApp } from '../dist/application.js';
+
+async function start(t, enabled, respond = () => { throw new Error('Unexpected database access'); }) {
+    const calls = [];
+    const auth = {
+        login: (_req, res) => res.sendStatus(302),
+        callback: (_req, res) => res.sendStatus(403),
+        requireAdmin: (req, res, next) => req.get('Cookie') === 'test=admin' ? next() : res.sendStatus(401),
+        logout: (_req, res) => res.sendStatus(204)
+    };
+    const server = createApp({
+        config: { baseRoute: '/p2p' },
+        activity: { management: enabled, logging: false },
+        adminAuth: auth, sendPush: async () => {},
+        database: { query: async (sql, args) => { calls.push([sql, args]); return respond(sql, args); } }
+    }).listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => server.close());
+    const url = `http://127.0.0.1:${server.address().port}/p2p`;
+    return { calls, request: (path, method = 'GET', body, admin = false) => fetch(url + path, {
+        method, redirect: 'manual', headers: { Cookie: admin ? 'test=admin' : '', 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body)
+    }) };
+}
+
+test('management assets, login, APIs and exporter are absent by default', async t => {
+    const { request } = await start(t, false);
+    for (const path of ['/manage/', '/manage/login', '/manage/ui.js', '/manage/activity', '/manage/notifications',
+        '/manage/channels', '/public/management/index.html', '/metrics']) assert.equal((await request(path)).status, 404, path);
+});
+
+test('management session guards assets, reads and writes without wildcard CORS or caching', async t => {
+    const { request, calls } = await start(t, true);
+    for (const [path, method] of [['/', 'GET'], ['/ui.js', 'GET'], ['/activity', 'GET'], ['/notifications', 'GET'],
+        ['/channels', 'GET'], ['/channels/news', 'PATCH'], ['/channels/news', 'DELETE'], ['/channels/news/members', 'GET'],
+        ['/channels/news/members/id', 'DELETE'], ['/logout', 'POST']]) {
+        const response = await request('/manage' + path, method);
+        assert.equal(response.status, 401, path);
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        assert.equal(response.headers.get('access-control-allow-origin'), null);
+    }
+    assert.equal((await request('/manage/notifications', 'GET', undefined, true)).status, 404);
+    assert.equal((await request('/manage/activity?window=30d', 'GET', undefined, true)).status, 400);
+    assert.equal(calls.length, 0);
+});
+
+test('PATCH preserves omitted secrets; membership removal is scoped to a channel and never deletes the client', async t => {
+    const { calls, request } = await start(t, true, () => ({ affectedRows: 1 }));
+    const edit = body => request('/manage/channels/News', 'PATCH', body, true);
+    for (const body of [{}, { IconUrl: {} }, { IconUrl: 'file:///tmp/no' }, { SubscriptionSecret: 's'.repeat(41) }, { PushSecret: null }]) {
+        assert.equal((await edit(body)).status, 400);
+    }
+    assert.equal(calls.length, 0);
+    assert.equal((await edit({ IconUrl: '' })).status, 204);
+    assert.deepEqual(calls.at(-1), ['UPDATE channel SET icon_url = ? WHERE name = ?', [null, 'News']]);
+    const id = 'a'.repeat(64);
+    assert.equal((await request('/manage/channels/News/members/' + id, 'DELETE', undefined, true)).status, 204);
+    assert.deepEqual(calls.at(-1), ['DELETE FROM subscription WHERE channel_name = ? AND SHA2(token, 256) = ?', ['News', id]]);
+});
+
+test('channel pagination uses an exclusive cursor, without selecting secrets', async t => {
+    const names = Array.from({ length: 51 }, (_, n) => ({ name: `News${100 + n}`, icon: null }));
+    const { request, calls } = await start(t, true, (_sql, args) => args[0] === '' ? names : names.slice(-1));
+    const first = await (await request('/manage/channels', 'GET', undefined, true)).json();
+    assert.equal(first.rows.length, 50);
+    assert.equal(first.next, 'News149');
+    const last = await (await request(`/manage/channels?after=${first.next}`, 'GET', undefined, true)).json();
+    assert.deepEqual(last, { rows: names.slice(-1), next: null });
+    assert(calls.every(([sql]) => !sql.includes('secret') && !sql.includes('*')));
+});
+
+test('dashboard deletion protects the test channel and leaves client records intact', async t => {
+    const { request, calls } = await start(t, true, (sql, args) => {
+        assert.match(sql, /^DELETE FROM channel WHERE name = \? AND name <> 'TestChannel'$/);
+        return { affectedRows: args[0] === 'News' ? 1 : 0 };
+    });
+    for (const [name, status] of [['TestChannel', 404], ['News', 204], ['unknown', 404]]) {
+        assert.equal((await request('/manage/channels/' + name, 'DELETE', undefined, true)).status, status);
+    }
+    assert.equal(calls.length, 3);
+});
+
+test('dashboard renders titles as text, distinguishes zero attempts, and explicitly confirms deletion', async () => {
+    const asset = name => readFileSync(new URL('../dist/management/' + name, import.meta.url), 'utf8');
+    const dom = new JSDOM(asset('index.html'), { runScripts: 'outside-only', url: 'https://push.example/p2p/manage/' });
+    const { window } = dom;
+    try {
+        const title = '<img src=x onerror=alert(1)>';
+        const calls = [];
+        window.fetch = async (url, opts) => {
+            calls.push([url, opts.method]);
+            const body = url === 'channels' ? { rows: [{ name: 'News', icon: null }], next: null }
+                : url.includes('/members') ? { rows: [], next: null }
+                : url.startsWith('activity?') ? { pushes: 1, accepted: 0, errors: 0, logging: true }
+                : { rows: [{ title, channel: 'News', time: '2026-01-01T00:00:00Z', accepted: 0, errors: 0 }], next: null };
+            return Response.json(body);
+        };
+        window.eval(asset('ui.js'));
+        await new Promise(resolve => setImmediate(resolve));
+        const el = id => window.document.getElementById(id);
+        assert.match(el('summary').textContent, /no delivery attempts/);
+        assert(el('logs').textContent.includes(title));
+        assert.equal(el('logs').querySelector('img'), null);
+        window.prompt = () => 'different';
+        el('delete-channel').click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert(!calls.some(([, method]) => method === 'DELETE'));
+    } finally { window.close(); }
+});

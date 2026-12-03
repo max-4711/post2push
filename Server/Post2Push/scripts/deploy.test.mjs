@@ -62,6 +62,7 @@ test('SSH deployment extracts the ZIP, preserves hosting files and requests a Pa
     assert.equal(readFileSync(join(remote, 'app.js'), 'utf8'), 'new application');
     assert.equal(readFileSync(join(remote, '.htaccess'), 'utf8'), 'hosting configuration');
     assert.equal(readFileSync(join(remote, 'config/.htaccess'), 'utf8'), 'Require all denied\n');
+    assert.equal(readFileSync(join(remote, 'management/.htaccess'), 'utf8'), 'Require all denied\n');
     assert(existsSync(join(remote, 'tmp/restart.txt')));
     assert(!existsSync(join(remote, 'deploy.zip')));
     const calls = readFileSync(join(directory, 'calls.log'), 'utf8').trim().split('\n').map(JSON.parse);

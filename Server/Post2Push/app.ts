@@ -3,10 +3,13 @@ import DbConfig = require('./config/db.config');
 import { createApp } from './application';
 import { createMysqlDatabase } from './database';
 import { createWebPushSender } from './push';
+import { createAdminAuth } from './http/admin-auth';
 
 const config = new AppConfig();
 const app = createApp({
     config,
+    activity: config.activity,
+    adminAuth: config.adminAuth && createAdminAuth(config.adminAuth),
     database: createMysqlDatabase(new DbConfig()),
     sendPush: createWebPushSender(config),
     trustProxy: config.trustProxy

@@ -1,0 +1,5 @@
+{
+  "extends": "../browser/tsconfig.json",
+  "compilerOptions": { "outDir": "../dist/management" },
+  "files": ["ui.ts"]
+}
