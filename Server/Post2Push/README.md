@@ -28,7 +28,7 @@ channel's push API. MySQL stores channels, clients, and subscriptions.
 Backend and browser application sources are strict TypeScript; tests and Node
 tooling scripts are JavaScript. Compiled output goes into `dist`; browser scripts
 are generated in `dist/public`, not edited in `public`.
-Contributor guidance and modernization findings are in
+Contributor guidance and implementation follow-ups are in
 [`../../AGENTS.md`](../../AGENTS.md).
 
 `Database/init.sql` only creates missing tables (and the `TestChannel`), so it is
@@ -44,7 +44,7 @@ creation and push tools. The UI selects German or English using the browser's
 preferred languages (English is the fallback), and follows its light/dark theme.
 No external UI libraries, fonts, or CDN scripts are loaded.
 
-Notifications received by the updated service worker are saved in IndexedDB on
+Notifications received by the service worker are saved in IndexedDB on
 this device, including their original message and action links. The inbox keeps
 each delivery separately, even when the OS replaces notifications with the same
 tag. Retention is **24 hours from receipt**, not the sender's timestamp. Expired
@@ -73,10 +73,9 @@ failed channel does not stop the others. An accepted API request is not proof of
 delivery: look for the server's confirmation push in the inbox/OS notifications.
 Server-generated confirmation text remains German.
 
-Existing service-worker scope, manifest ID/start URL, VAPID key, and push
-registrations are preserved. The legacy `SubscriptionsCookie` array is imported
-without changing its client-first token order. Tokens are now also kept in local
-storage; the cookie is maintained when the list fits its size limit. Old cookies
+The `SubscriptionsCookie` array stores the client token first, followed by
+subscription tokens. Tokens are also kept in local storage; the cookie is
+maintained when the list fits its size limit. Cookies
 contain no channel names or secrets: existing subscriptions continue working, but
 their details must be entered successfully once to enable re-subscription.
 **Forget** removes only the remembered channel and secret; it does not unsubscribe.
@@ -223,6 +222,13 @@ cp .env.example .env    # fill in secrets and VAPID keys (npx web-push generate-
 docker compose up --build
 ```
 
+The Docker build context is the repository root so the image and packaged
+application include the MIT license. To build without Compose, run
+`docker build -f Server/Post2Push/Dockerfile .` from the repository root.
+
+The seeded `TestChannel` has public test credentials and no instance-specific
+icon URL. Never use it for private notifications.
+
 The API is then available at `http://localhost:60000/post2push/`. The container
 configures the public files from `APP_URL`, `BASE_ROUTE`, and `VAPID_PUBLIC_KEY`
 at startup. The application serves plain HTTP; browser pages and clients call
@@ -252,25 +258,60 @@ Passenger restart by touching `tmp/restart.txt`.
 The ZIP contains **no server credentials**. Do not put private values in GitHub
 Actions variables: artifacts from this public repository must be treated as public.
 
-### Before enabling the workflow
+### Release automation
+
+The major and minor numbers in `package.json` select the release series (currently
+`2.0.0`). The source patch stays at zero: each new commit released gets the next
+patch after the highest existing stable tag in that series, starting at zero.
+The first release is **v2.0.0**, then v2.0.1, v2.0.2, and so on. To start 2.1
+or 3.0, change the package version to `2.1.0` or `3.0.0` and update the lockfile
+with `npm install --package-lock-only`.
+
+After the build, tests, and Docker checks succeed on a push to `release`, CI:
+
+- Reserves a lightweight `vMAJOR.MINOR.PATCH` tag pointing to the exact release commit.
+- Publishes `ghcr.io/<owner>/<repository>:MAJOR.MINOR.PATCH` and `:latest`
+  (Linux amd64). Package metadata and the generated API reference carry the release version.
+- Publishes a GitHub Release with GitHub-generated notes since the preceding
+  stable version tag, including merged pull requests, contributors, and a comparison link.
+  Without a preceding tag, GitHub generates the initial release notes.
+
+Image and GitHub Release publication run **independently of production deployment**:
+deployment failure or environment approval does not block publication. A published
+release is not evidence of a successful deployment. No images or releases are
+published for feature branches, `master`, or pull requests.
+
+Runs on `release` are serialized. Re-running a failed run or manually dispatching
+on the same release commit reuses its tag/version and leaves an already-published
+GitHub Release unchanged. A failure after tag reservation may leave a tag without
+a published release: retry that run before releasing another commit. Stale retries
+are rejected before image publication to avoid moving `latest` back to an older version.
+Do not delete or move release tags; they are the patch counter.
+
+### Before enabling publication and deployment
 
 1. Enable GitHub Actions in the repository's **Settings > Actions > General**.
    If your action allowlist is restricted, allow `actions/checkout`,
-   `actions/setup-node`, and `actions/upload-artifact`.
+   `actions/setup-node`, and `actions/upload-artifact`. Publication uses the
+   built-in `GITHUB_TOKEN` with job-scoped `contents: write` and `packages: write`;
+   no personal access token is required. Repository/organization policies and
+   tag rules must permit the workflow to create `v*` tags and releases.
+   After the first image publication, set its GHCR package visibility to
+   **public** in the package settings (packages may initially be private).
 2. Create a GitHub environment called **production** under **Settings >
    Environments**. Restrict its deployment branches to `release`; optionally require
    approval before packaging and deployment.
 3. Add the following **environment variables** (not secrets) to `production`:
 
-| GitHub variable | Former Azure variable | Example / meaning |
-| --- | --- | --- |
-| `APP_URL` | `deployment.appUrl` | `push.example.com/post2push`: hostname and base path, without `https://` or a trailing slash |
-| `BASE_ROUTE` | `deployment.baseRoute` | `post2push`: no leading or trailing slash; must match the path in `APP_URL` |
-| `VAPID_PUBLIC_KEY` | `deployment.vapidPublicKey` | Existing URL-safe base64 public VAPID key |
-| `DEPLOY_HOST` | SSH service connection | `studio-4711.com`: verify against the old connection |
-| `DEPLOY_PORT` | SSH service connection | SSH port; defaults to `22` if unset |
-| `DEPLOY_USER` | SSH service connection | SSH login username; verify it rather than assuming it from the path |
-| `DEPLOY_PATH` | Release SSH commands | `/home/irtjakgv/api.studio-4711.com/post2push`: existing writable application directory, without a trailing slash |
+| GitHub variable | Example / meaning |
+| --- | --- |
+| `APP_URL` | `push.example.com/post2push`: hostname and base path, without `https://` or a trailing slash |
+| `BASE_ROUTE` | `post2push`: no leading or trailing slash; must match the path in `APP_URL` |
+| `VAPID_PUBLIC_KEY` | URL-safe base64 public VAPID key |
+| `DEPLOY_HOST` | `ssh.example.com`: deployment host |
+| `DEPLOY_PORT` | SSH port; defaults to `22` if unset |
+| `DEPLOY_USER` | `appuser`: SSH login username |
+| `DEPLOY_PATH` | `/home/appuser/post2push`: writable application directory, without a trailing slash |
 
 Keep the existing VAPID key pair: changing it can invalidate existing push
 subscriptions. Public files, including service-worker scope and manifest ID, are
@@ -303,17 +344,17 @@ Select **Node 24.x** and startup file **`app.js`** for this application in cPane
 Confirm that its application root matches `DEPLOY_PATH`. Configure these runtime
 environment variables in cPanel's application settings before deploying:
 
-| Runtime variable | Former Azure variable | Meaning |
-| --- | --- | --- |
-| `CHANNEL_CREATION_SECRET` | `deployment.channelCreationSecret` | Existing channel-creation secret |
-| `VAPID_PRIVATE_KEY` | `deployment.vapidPrivateKey` | Existing private VAPID key |
-| `VAPID_PUBLIC_KEY` | `deployment.vapidPublicKey` | Same public key used by CI |
-| `VAPID_CONTACT_INFO` | `deployment.vapidContactInfo` | Contact email without the `mailto:` prefix |
-| `DATABASE_NAME` | `deployment.databaseName` | MySQL database name |
-| `DATABASE_USER` | `deployment.databaseUser` | MySQL username |
-| `DATABASE_PASSWORD` | `deployment.databasePassword` | MySQL password |
-| `BASE_ROUTE` | `deployment.baseRoute` | Same route used by CI, without leading/trailing slashes |
-| `APP_URL` | `deployment.appUrl` | Same hostname/path used by CI, without scheme/trailing slash |
+| Runtime variable | Meaning |
+| --- | --- |
+| `CHANNEL_CREATION_SECRET` | Channel-creation secret |
+| `VAPID_PRIVATE_KEY` | Private VAPID key |
+| `VAPID_PUBLIC_KEY` | Same public key used by CI |
+| `VAPID_CONTACT_INFO` | Contact email without the `mailto:` prefix |
+| `DATABASE_NAME` | MySQL database name |
+| `DATABASE_USER` | MySQL username |
+| `DATABASE_PASSWORD` | MySQL password |
+| `BASE_ROUTE` | Same route used by CI, without leading/trailing slashes |
+| `APP_URL` | Same hostname/path used by CI, without scheme/trailing slash |
 
 Optional runtime variables:
 
@@ -335,15 +376,35 @@ restart directory. This requests a restart on the next application request; it
 does not prove successful startup. After the first deployment, open the app and
 check its cPanel logs.
 
-Unlike Azure's FTP `clean: true`, deployment does **not** wipe the directory:
+Deployment does **not** wipe the directory:
 hosting configuration, logs, and runtime files are preserved. Files present in
 the ZIP are overwritten, but obsolete files are not automatically pruned.
 Extraction is in-place, not atomic; there is no automatic rollback. Production
 runs are serialized and are not cancelled by a newer push during deployment.
 
 Missing or blank required runtime variables cause startup to fail with the
-variable's name, without printing its value. Server-side secrets are no longer
+variable's name, without printing its value. Server-side secrets are never
 substituted into compiled files.
+
+### Publication checklist
+
+Before making the repository public, review **Git history**, not only the current
+files, for credentials and private deployment data. Replacing examples does not
+remove earlier commits. Rotate any exposed credentials; do not rewrite shared
+history without coordinating it.
+
+Choose branch protections for `master` and `release`, and verify Actions,
+production environment settings, GHCR visibility, and tag permissions.
+Keep the VAPID key pair and browser URL/scope unchanged for existing installations.
+Back up the database, run required migrations before enabling optional features,
+configure HTTPS and `TRUST_PROXY`, and schedule the authenticated purge endpoint.
+
+Test registration, a real push, and re-subscription on the intended browsers
+(including a Home Screen app on iOS), and check Passenger logs after deployment.
+The workflow requests a restart but has no automatic rollback or startup probe.
+For public support, define a contact and a private vulnerability-reporting channel
+in repository settings. Runtime dependency upgrades remain a separate
+compatibility task; see `AGENTS.md`.
 
 ### Abuse protection
 
@@ -374,7 +435,8 @@ npm run build
 npm test
 ```
 
-The tests cover runtime configuration, public-file packaging, mocked SSH
+The tests cover release versioning and mocked GitHub publication, runtime
+configuration, public-file packaging, mocked SSH
 deployment, the HTTP API against a fake database and push sender, and the
 generated API documentation (validity and agreement with the registered routes),
 plus the browser UI, registration recovery, service-worker events, safe action

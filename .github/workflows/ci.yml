@@ -1,4 +1,4 @@
-name: CI and deploy
+name: CI, release and deploy
 
 # Branching model: feature branches -> master (integration) -> release (production).
 # Every branch and pull request is built and tested; only the release branch deploys.
@@ -18,8 +18,29 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/release' }}
 
 jobs:
+  version:
+    name: Plan release version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Select or reuse the version for this commit
+        id: release
+        if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
+        run: node .github/scripts/release.mjs plan
+
   build:
     name: Build and test
+    needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -35,6 +56,11 @@ jobs:
           cache: npm
           cache-dependency-path: Server/Post2Push/package-lock.json
       - run: npm ci
+      - name: Apply release version to build metadata
+        if: needs.version.outputs.version != ''
+        run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
       - name: Build (compiles TypeScript and generates the OpenAPI specification)
         run: npm run build
       - run: npm test
@@ -52,7 +78,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: docker build --pull --tag post2push:ci Server/Post2Push
+      - run: docker build --pull --tag post2push:ci --file Server/Post2Push/Dockerfile .
       - run: docker compose config --quiet
         env:
           DATABASE_PASSWORD: ci
@@ -61,9 +87,63 @@ jobs:
           VAPID_PRIVATE_KEY: ci
           VAPID_CONTACT_INFO: ci@example.com
 
+  publish:
+    name: Publish container and GitHub Release
+    needs: [version, build, docker]
+    if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Refuse a stale retry before publishing any image
+        run: node .github/scripts/release.mjs verify
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      - name: Apply release version
+        working-directory: Server/Post2Push
+        run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+      - name: Build and publish the release image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+          RELEASE_TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build --pull \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$RELEASE_VERSION" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            --tag "$image:$RELEASE_VERSION" --tag "$image:latest" \
+            --file Server/Post2Push/Dockerfile .
+          if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+              --method POST -f "ref=refs/tags/$RELEASE_TAG" -f "sha=$GITHUB_SHA"
+          fi
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$image:$RELEASE_VERSION"
+          docker push "$image:latest"
+      - name: Publish release with generated change notes
+        run: node .github/scripts/release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+
   package:
     name: Package and deploy
-    needs: [build, docker]
+    needs: [version, build, docker]
     if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -81,6 +161,10 @@ jobs:
           cache: npm
           cache-dependency-path: Server/Post2Push/package-lock.json
       - run: npm ci
+      - name: Apply release version
+        run: npm version "$RELEASE_VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
       - run: npm run build
       - name: Configure public files
         run: npm run package

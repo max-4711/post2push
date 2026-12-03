@@ -1,6 +1,6 @@
 {
   "name": "post2push",
-  "version": "1.0.4",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
     "start": "node app",
@@ -12,9 +12,7 @@
     "node": ">=24 <25"
   },
   "description": "Post2Push",
-  "author": {
-    "name": "Studio4711"
-  },
+  "license": "MIT",
   "main": "app.js",
   "dependencies": {
     "express": "^4.16.4",
