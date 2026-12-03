@@ -1,21 +1,23 @@
 # syntax=docker/dockerfile:1
 
 FROM node:24-alpine AS build
-WORKDIR /app
-COPY package.json package-lock.json ./
+WORKDIR /workspace/Server/Post2Push
+COPY Server/Post2Push/package.json Server/Post2Push/package-lock.json ./
 RUN npm ci --ignore-scripts
-COPY . .
+COPY Server/Post2Push/ ./
+COPY LICENSE /workspace/LICENSE
 RUN npm run build
 
 FROM node:24-alpine
 ENV NODE_ENV=production \
     PORT=60000
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY Server/Post2Push/package.json Server/Post2Push/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
-COPY --from=build --chown=node:node /app/dist ./dist
-COPY public ./public
-COPY scripts/package.mjs ./scripts/package.mjs
+COPY --from=build --chown=node:node /workspace/Server/Post2Push/dist ./dist
+COPY LICENSE ./LICENSE
+COPY Server/Post2Push/public ./public
+COPY Server/Post2Push/scripts/package.mjs ./scripts/package.mjs
 USER node
 EXPOSE 60000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

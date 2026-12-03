@@ -85,27 +85,7 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   other failures, and guard against deleting a client whose endpoint was updated
   while the push request was in flight.
 
-## Modernization status
-
-The project began as a learning project; the backend had `.ts` files but used
-`any`, untyped `require`, and non-strict compilation throughout.
-
-### Modernization progress
-
-1. **Done:** build/test baseline; API regression tests with fake dependencies.
-2. **Done:** strict TypeScript backend; typed dependencies; validated request
-   bodies; app factory with dependency injection; per-query pooled connections.
-3. **Done:** push dispatch awaits results; duplicated payload construction
-   replaced by one typed `NotificationPayload` (worker contract unchanged).
-4. **Open:** runtime dependency upgrades (Express 5, `mysql` -> `mysql2`,
-   current `web-push`), reviewed separately.
-5. **Done:** strict TypeScript browser client and service worker, shared
-   fetch/registration/storage helpers, device-local 24-hour notification history,
-   remembered-channel re-subscription, invitation links, and bilingual responsive
-   UI. Browser regression tests use jsdom, fake IndexedDB, and simulated worker
-   events; actual device delivery remains a manual check.
-
-### Browser implementation
+## Browser implementation
 
 - Browser sources live in `Server/Post2Push/browser/`, compiled by separate DOM
   and Web Worker TypeScript configurations into `dist/public`. `public/` contains
@@ -115,85 +95,35 @@ The project began as a learning project; the backend had `.ts` files but used
   `importScripts` by `worker.js`, keeping the existing worker URL/scope. It
   validates stored/external data at runtime; history uses IndexedDB transactions
   rather than read/modify/write arrays to avoid losing concurrent deliveries.
-- Re-subscription credentials are stored only after an accepted subscription.
-  The user agreed to storing plaintext channel secrets on the device, with
-  explicit privacy guidance. Legacy cookies cannot recover channel names or
-  secrets; never infer them from tokens.
-- Retention is based on receipt time. The user accepted browser-managed cleanup
-  on push, open/resume, and while visible, not an exact background timer.
+- Re-subscription credentials are stored in plaintext on the device only after
+  an accepted subscription, with explicit privacy guidance. Cookies cannot
+  recover channel names or secrets; never infer them from tokens.
+- Retention is based on receipt time, with browser-managed cleanup on push,
+  open/resume, and while visible, not an exact background timer.
 - UI language follows browser preferences (German/English, English fallback).
   Backend notification payloads and confirmation text remain compatible.
 
-### Fixed findings (2026-12-02)
+## Release implementation
 
-- The push route never updated `last_push_timestamp` (it re-ran the channel
-  select), so the purge endpoint deleted actively used channels after a year.
-- Push success/error counts were returned before sends settled (always 0 errors).
-- The base router acquired a pooled connection for *every* request under the base
-  route and later routers overwrote `req.connection` with a second one, leaking
-  one connection per non-root API request until the pool (20) was exhausted and
-  requests hung. Unknown routes outside the base route crashed in the 404 handler.
-- JSON routes rejected `application/json; charset=...`; fields were unchecked
-  for type. `MessageIsPersistent: "false"` was treated as persistent.
-- Tokens/secrets used `Math.random()`; secret comparison was not constant-time.
-- `public/client.js` referenced undefined `clientTokens`.
-- Purge errors returned raw database errors to callers.
-- Purge deleted subscriptions 3 years after *creation*, regardless of use, and
-  client updates with unchanged data did not refresh `modification_timestamp`.
-  Purge now uses client activity (see backend conventions).
-- Channels with `last_push_timestamp IS NULL` were never purged; cleanup now uses
-  the creation timestamp as their one-year age baseline.
-- Expired Web Push endpoints (provider HTTP 404/410) now remove their client row
-  and cascading subscriptions; temporary failures leave the client intact.
+- `package.json` sets the release major/minor series. The workflow computes the
+  patch from stable `vMAJOR.MINOR.PATCH` tags and reuses the tag for a retried commit.
+  Do not manually advance the source patch or delete reserved release tags.
+- Container and GitHub Release publication are independent of the production
+  deployment job. Keep private deployment settings in the `production` environment.
+- Release-version changes are applied to package metadata in the runner only;
+  the workflow does not commit to `release`. OpenAPI and packaged metadata use
+  that computed version.
 
-### Fixed findings (2026-12-04)
-
-- `web-push` has no default request timeout: one unresponsive endpoint (anyone can
-  register one) kept the push request open forever and skipped activity and expiry
-  bookkeeping. Push-service requests now time out after 30 seconds.
-- Fractional `MessageTtl` values produced non-integer `TTL` headers that push
-  services reject; the TTL is now rounded up to whole seconds.
-- `DeliveryDetails` larger than the 64 KiB `TEXT` column (the JSON body limit is
-  100 KB) caused a 500 or silent truncation; they are now rejected with 400.
-- Concurrent identical subscription requests returned 500 on the unique key;
-  the losing request now returns the existing token (200).
-
-### Agreed hardening (2026-12-04)
-
-Behavior changes agreed after the 2026-12-04 review (details in the README's
-"Abuse protection" section):
-
-- **SSRF:** client endpoints must match `PUSH_SERVICE_HOSTS` (default: browser
-  push services; custom hosts can be added; `*` disables the check). Dispatch
-  re-checks stored endpoints, skipping disallowed ones without deleting them.
-- Notifications whose serialized payload exceeds 3993 bytes (the 4096-byte Web
-  Push limit after aes128gcm overhead) are rejected with 400 before any side
-  effect, instead of being sent and failing at every push service.
-- `ActionUrl` and `IconUrl` must be http(s) URLs (empty strings still mean
-  "none"). Existing stored icon URLs are not re-validated.
-- In-memory rate limiting per client address (IPv6 /64): failed authentications
-  (401) on channel, subscription, and purge routes, and client registrations
-  (201). Loopback/unknown addresses are exempt; `TRUST_PROXY` configures proxy
-  trust.
-- Only `endpoint`, `expirationTime`, and `keys.p256dh`/`keys.auth` of
-  `DeliveryDetails` are stored, keeping the client's field order (browsers
-  differ) so hashes of existing registrations stay identical.
-- Allowed hosts must be plain DNS names: web-push connects via the legacy
-  `url.parse`, which resolves e.g. `https://evil.com;.notify.windows.com/` to
-  `evil.com` while the WHATWG `URL` parser reports a matching host.
-- Rate-limited requests are counted on arrival (refunded for other outcomes),
-  so parallel requests cannot exceed the limit.
-- `X-Powered-By` removed; `X-Content-Type-Options: nosniff`,
-  `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer` added.
-
-### Open follow-ups
+## Open follow-ups
 
 - **Verify `TRUST_PROXY` in production:** it is unknown how cPanel/Passenger
   presents client addresses. If the rate-limiting warning about loopback/unknown
   addresses is logged, configure `TRUST_PROXY`; without it, rate limiting is
   inactive for all proxied requests.
-- **Proposed, declined for now:** store push and subscription secrets hashed
-  (would need a migration script for existing installations).
+- **Proposed:** runtime dependency upgrades (Express 5 and `mysql2`) require
+  separate compatibility review.
+- **Proposed, deferred:** store push and subscription secrets hashed
+  (requires a migration script for existing installations).
 - Client deduplication hashes the serialized delivery details, not the endpoint:
   the same endpoint with different keys or `expirationTime` creates another
   client (duplicate notifications). Uniqueness per endpoint would need a migration.
@@ -201,9 +131,8 @@ Behavior changes agreed after the 2026-12-04 review (details in the README's
   `auth` to 16); invalid keys only fail when pushing.
 - Push responses reveal whether a channel exists (400 before the secret check,
   401 after); channel names are not secret, so this is accepted for now.
-- Channel creation for an existing name now returns 409 instead of 500.
 - User-facing notification texts are still German (`Schließen` action, subscription
   confirmation `Es funktioniert, ...`); decide on the UI language before changing them.
 - The `mysql` driver cannot authenticate with MySQL 8's default
   `caching_sha2_password`; the Docker environment therefore uses MariaDB. Migrating
-  to `mysql2` (step 4) removes this restriction.
+  to `mysql2` removes this restriction.

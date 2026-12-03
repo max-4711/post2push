@@ -1,0 +1,8 @@
+**
+!LICENSE
+!Server/
+!Server/Post2Push/
+!Server/Post2Push/**
+Server/Post2Push/node_modules
+Server/Post2Push/dist
+**/.env*

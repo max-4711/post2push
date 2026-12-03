@@ -35,8 +35,8 @@ CREATE TABLE IF NOT EXISTS `subscription`
     ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'All subscriptions of clients to channels';
 
 -- Channel used by the web client for test subscriptions; the purge never deletes it but removes its subscriptions.
-INSERT IGNORE INTO `channel` (`name`       , `push_secret`          , `icon_url`                                                , `subscription_secret`   )
-VALUES                       ('TestChannel', 'TestChannelPushSecret', 'https://api.studio-4711.com/post2push/public/success.png', 'TestSubscriptionSecret');
+INSERT IGNORE INTO `channel` (`name`, `push_secret`, `icon_url`, `subscription_secret`)
+VALUES ('TestChannel', 'TestChannelPushSecret', NULL, 'TestSubscriptionSecret');
 
 -- Optional broker activity storage. Safe to run before enabling any feature, or repeatedly.
 CREATE TABLE IF NOT EXISTS `push_activity_minute` (
