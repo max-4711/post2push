@@ -49,6 +49,7 @@ export function createBaseRouter({ config, database }: RouteDependencies): expre
      *       * Channels without a push for at least 365 days (and their subscriptions), except the
      *         `TestChannel`. A channel that was never pushed to counts as unused since its creation.
      *       * Clients without subscriptions whose last activity is more than one day ago.
+     *       * Delivery-disabled clients without activity for 365 days, including their subscriptions.
      *       * Optional activity minute counts and individual push logs older than seven days.
      *         Cumulative Prometheus counters are retained.
      *     requestBody:
@@ -80,7 +81,7 @@ export function createBaseRouter({ config, database }: RouteDependencies): expre
         const channels = await database.query<WriteResult>(
             "DELETE FROM channel WHERE (last_push_timestamp < (NOW() - INTERVAL 365 DAY) OR (last_push_timestamp IS NULL AND creation_timestamp < (NOW() - INTERVAL 365 DAY))) AND name <> 'TestChannel'");
         const clients = await database.query<WriteResult>(
-            'DELETE FROM client WHERE NOT EXISTS (SELECT token FROM subscription WHERE subscription.client_token = client.token) AND client.modification_timestamp < (NOW() - INTERVAL 1 DAY)');
+            'DELETE FROM client WHERE (delivery_disabled = 1 AND modification_timestamp < (NOW() - INTERVAL 365 DAY)) OR (NOT EXISTS (SELECT token FROM subscription WHERE subscription.client_token = client.token) AND client.modification_timestamp < (NOW() - INTERVAL 1 DAY))');
 
         const total = subscriptions.affectedRows + channels.affectedRows + clients.affectedRows + await purgeActivity(database);
         res.status(200).json({ Message: total + ' database rows purged.' });

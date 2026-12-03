@@ -7,12 +7,13 @@ import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken, secretsEqual } from '../helpers/tokens';
 import { NotificationPayload, sendInBackground } from '../push';
-import { publicAssetUrl, removeExpiredClient, RouteConfig, RouteDependencies } from './shared';
+import { disableExpiredClient, publicAssetUrl, RouteConfig, RouteDependencies } from './shared';
 
 const confirmationTtlSeconds = 3600;
 
 interface ClientRow {
     delivery_details: string;
+    delivery_disabled: number;
 }
 
 function confirmation(config: RouteConfig, body: string): NotificationPayload {
@@ -39,7 +40,9 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
      *     summary: Subscribe a client to a channel
      *     description: |
      *       If the client already subscribed the channel, the existing subscription token is returned.
-     *       In both cases a confirmation notification is sent to the client in the background.
+     *       In both cases a confirmation notification is sent to the client in the background unless
+     *       delivery is disabled. A provider HTTP 404/410 disables delivery without removing subscriptions
+     *       or refreshing client activity; `PUT /clients/{token}` re-enables delivery.
      *     requestBody:
      *       required: true
      *       content:
@@ -105,18 +108,18 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
             'SELECT token FROM subscription WHERE channel_name = ? AND client_token = ?', [channelName, clientToken]);
         if (existing !== undefined) {
             const [client] = await database.query<ClientRow[]>(
-                'SELECT delivery_details FROM client WHERE token = ?', [clientToken]);
+                'SELECT delivery_details, delivery_disabled FROM client WHERE token = ?', [clientToken]);
             res.status(200).json({ Message: 'Subscription already present!', SubscriptionToken: existing.token });
-            if (client !== undefined) {
+            if (client !== undefined && client.delivery_disabled === 0) {
                 void sendInBackground(sendPush, config.pushServiceHosts, client.delivery_details,
                     confirmation(config, 'Es funktioniert, du hast ' + channelName + ' abonniert. Wirklich.'),
                     { TTL: confirmationTtlSeconds }).then(async result => {
                         if (result.expired[0]) {
                             try {
-                                await removeExpiredClient(database, clientToken, client.delivery_details);
+                                await disableExpiredClient(database, clientToken, client.delivery_details);
                             }
                             catch (error) {
-                                console.error('Unable to remove expired push client:', error);
+                                console.error('Unable to disable expired push client:', error);
                             }
                         }
                     });
@@ -136,7 +139,7 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
         }
 
         const [client] = await database.query<ClientRow[]>(
-            'SELECT delivery_details FROM client WHERE token = ?', [clientToken]);
+            'SELECT delivery_details, delivery_disabled FROM client WHERE token = ?', [clientToken]);
         if (client === undefined) {
             throw new HttpError(400, 'Client not existing');
         }
@@ -162,15 +165,18 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
         }
 
         res.status(201).json({ Message: 'Subscription created', SubscriptionToken: subscriptionToken });
+        if (client.delivery_disabled !== 0) {
+            return;
+        }
         void sendInBackground(sendPush, config.pushServiceHosts, client.delivery_details,
             confirmation(config, 'Es funktioniert, du hast ' + channelName + ' abonniert.'),
             { TTL: confirmationTtlSeconds }).then(async result => {
                 if (result.expired[0]) {
                     try {
-                        await removeExpiredClient(database, clientToken, client.delivery_details);
+                        await disableExpiredClient(database, clientToken, client.delivery_details);
                     }
                     catch (error) {
-                        console.error('Unable to remove expired push client:', error);
+                        console.error('Unable to disable expired push client:', error);
                     }
                 }
             });

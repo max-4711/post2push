@@ -164,9 +164,9 @@ export function requireWebUrl(value: string | undefined, field: string): void {
     }
 }
 
-/** Removes a client only if it still has the endpoint that the push service rejected. */
-export async function removeExpiredClient(database: Database, token: string, deliveryDetails: string): Promise<void> {
+/** Disables only the rejected endpoint, without recording the failure as client activity. */
+export async function disableExpiredClient(database: Database, token: string, deliveryDetails: string): Promise<void> {
     await database.query<WriteResult>(
-        'DELETE FROM client WHERE token = ? AND delivery_details_hash = SHA2(?, 256)',
+        'UPDATE client SET delivery_disabled = 1, modification_timestamp = modification_timestamp WHERE token = ? AND delivery_details_hash = SHA2(?, 256)',
         [token, deliveryDetails]);
 }

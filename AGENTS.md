@@ -79,11 +79,13 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 - The authorized purge removes channels inactive for 365 days; if a channel has
   never been pushed to, its creation time is the activity baseline. `TestChannel`
   is exempt.
-- A push-provider HTTP 404/410 means the client endpoint is expired: delete that
-  client conditionally on both its token and the rejected delivery-details hash.
-  The FK cascades removal to all its subscriptions. Do not remove clients for
-  other failures, and guard against deleting a client whose endpoint was updated
-  while the push request was in flight.
+- A push-provider HTTP 404/410 disables delivery conditionally on both the client
+  token and the rejected delivery-details hash, preserving subscriptions.
+  Explicitly assign `modification_timestamp = modification_timestamp` when
+  disabling to suppress MySQL's automatic activity update. Skip disabled clients
+  for channel and confirmation pushes; client PUT re-enables delivery.
+  Other failures do not disable delivery. The purge deletes disabled clients
+  after 365 days without activity, with FK-cascaded subscription removal.
 
 ## Browser implementation
 
