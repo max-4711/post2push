@@ -50,7 +50,7 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
      *   post:
      *     tags: [Clients]
      *     summary: Register a client (push notification receiver)
-     *     description: Only one client can exist per delivery endpoint. Registering existing delivery details returns the token of the existing client.
+     *     description: Only one client can exist per serialized delivery details. Registering existing delivery details returns the token of the existing client without re-enabling disabled delivery; use `PUT /clients/{token}` to update and re-enable it.
      *     requestBody:
      *       required: true
      *       content:
@@ -198,7 +198,7 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
      *   put:
      *     tags: [Clients]
      *     summary: Update the delivery details and name of a client
-     *     description: Also records client activity, which protects its subscriptions from the purge.
+     *     description: Also re-enables delivery after an expired endpoint and records client activity, which protects its subscriptions from the purge. The token and existing subscriptions are preserved.
      *     parameters:
      *       - name: token
      *         in: path
@@ -247,10 +247,10 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
         try {
             result = name === undefined
                 ? await database.query<WriteResult>(
-                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
+                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), delivery_disabled = 0, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
                     [deliveryDetails, deliveryDetails, token])
                 : await database.query<WriteResult>(
-                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), name = ?, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
+                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), delivery_disabled = 0, name = ?, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
                     [deliveryDetails, deliveryDetails, name, token]);
         }
         catch (error) {

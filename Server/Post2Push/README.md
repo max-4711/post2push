@@ -36,6 +36,35 @@ safe to run against an existing installation; it does not migrate existing table
 Fresh installations store tokens and secrets with a binary (case-sensitive) ASCII
 collation and text as `utf8mb4`.
 
+Before deploying disabled-endpoint handling to an existing installation, run
+[`../../Database/migrate-delivery-disabled.sql`](../../Database/migrate-delivery-disabled.sql)
+once against its database. Fresh installations already include this column.
+
+### Push-provider failures and client recovery
+
+Provider HTTP **404 or 410** means the stored push subscription has expired.
+The broker disables delivery for that client but keeps its token and channel
+subscriptions. Channel pushes and subscription confirmations skip disabled
+clients; channel response counts include only delivery-enabled clients.
+Disabling delivery and failed pushes do not refresh client activity. The
+authenticated purge (`DELETE /`) deletes disabled clients and their subscriptions
+after **365 days without activity**; schedule it to perform this cleanup.
+Existing cleanup rules for unused channels and clients without subscriptions
+still apply and may remove their data earlier.
+
+`PUT /clients/{token}` updates delivery details, re-enables delivery, and records
+activity while preserving the token and subscriptions. The browser's
+**Re-subscribe** buttons use this API. `POST /clients` with identical serialized
+delivery details returns the existing token without re-enabling it; different
+details register a new client rather than transferring existing subscriptions.
+
+Other provider errors (including 400, 401/403, 413, 429, and 5xx) and network
+failures are logged and counted as failed deliveries, but do not disable the
+client or refresh its activity. They can indicate invalid payloads, VAPID
+configuration, rate limits, or temporary provider problems rather than an expired
+subscription. There are no automatic retries; a later channel push attempts
+delivery again. Provider acceptance is not proof that a device received a push.
+
 ## Browser receiver and subscription helper
 
 Open `/<BASE_ROUTE>/public/subscribe.html` for the receiver, or

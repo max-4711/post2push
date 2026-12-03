@@ -8,7 +8,7 @@ import { bodyOf, nonEmpty, optionalString, requiredString, requireJsonContent, r
 import { generateToken, secretsEqual } from '../helpers/tokens';
 import { dispatch, maximumPayloadBytes, NotificationPayload } from '../push';
 import { recordActivity } from '../telemetry';
-import { authorizeChannelAdministration, publicAssetUrl, removeExpiredClient, requireMaximumLength, requireWebUrl, RouteDependencies } from './shared';
+import { authorizeChannelAdministration, disableExpiredClient, publicAssetUrl, requireMaximumLength, requireWebUrl, RouteDependencies } from './shared';
 
 const channelNamePattern = /^[0-9a-zA-Z]+$/;
 const defaultTtlMinutes = 3 * 24 * 60;
@@ -144,11 +144,13 @@ export function createChannelRouter({ config, database, sendPush, activity }: Ro
      *     tags: [Channels]
      *     summary: Push a notification to all subscribers
      *     description: |
-     *       Sends a notification to every client subscribed to the channel and waits until all push
+     *       Sends a notification to every delivery-enabled client subscribed to the channel and waits until all push
      *       services have responded. The counts only reflect acceptance by the push services, not
      *       delivery to devices. Clients accepted by their push service are marked as active. If a
-     *       push service reports HTTP 404 or 410 for a client's endpoint, that client and all of its
-     *       subscriptions are removed; other delivery failures keep the client. Clients whose endpoint
+     *       push service reports HTTP 404 or 410 for a client's endpoint, delivery is disabled without
+     *       refreshing activity or removing subscriptions. `PUT /clients/{token}` re-enables delivery.
+     *       Disabled clients are excluded from subsequent delivery attempts and response counts;
+     *       other delivery failures keep delivery enabled. Clients whose endpoint
      *       host is not allowed (runtime variable `PUSH_SERVICE_HOSTS`) are not contacted and count as errors.
      *     parameters:
      *       - name: name
@@ -205,7 +207,7 @@ export function createChannelRouter({ config, database, sendPush, activity }: Ro
      *                   type: string
      *                 Total:
      *                   type: integer
-     *                   description: Number of subscribed clients.
+     *                   description: Number of delivery-enabled subscribed clients (disabled clients are excluded).
      *                 Successful:
      *                   type: integer
      *                   description: Notifications accepted by the push services.
@@ -270,7 +272,7 @@ export function createChannelRouter({ config, database, sendPush, activity }: Ro
         await database.query<WriteResult>(
             'UPDATE channel SET last_push_timestamp = CURRENT_TIMESTAMP WHERE name = ?', [name]);
         const receivers = await database.query<ReceiverRow[]>(
-            'SELECT cl.token, cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
+            'SELECT cl.token, cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ? AND cl.delivery_disabled = 0',
             [name]);
         const result = await dispatch(sendPush, config.pushServiceHosts, receivers.map(receiver => receiver.delivery_details), payload,
             // The TTL header must be an integer number of seconds.
@@ -282,11 +284,11 @@ export function createChannelRouter({ config, database, sendPush, activity }: Ro
         const expiredReceivers = receivers.filter((_receiver, index) => result.expired[index]);
         await Promise.all(expiredReceivers.map(async receiver => {
             try {
-                await removeExpiredClient(database, receiver.token, receiver.delivery_details);
+                await disableExpiredClient(database, receiver.token, receiver.delivery_details);
             }
             catch {
                 // Preserve the completed push response, but make failed cleanup visible.
-                console.error('Unable to remove expired push client');
+                console.error('Unable to disable expired push client');
             }
         }));
         if (reachedReceivers.length > 0) {
@@ -296,7 +298,7 @@ export function createChannelRouter({ config, database, sendPush, activity }: Ro
                     .join(' OR ');
                 const endpointValues = reachedReceivers.flatMap(receiver => [receiver.token, receiver.delivery_details]);
                 await database.query<WriteResult>(
-                    'UPDATE client SET modification_timestamp = CURRENT_TIMESTAMP WHERE ' + endpointConditions,
+                    'UPDATE client SET modification_timestamp = CURRENT_TIMESTAMP WHERE delivery_disabled = 0 AND (' + endpointConditions + ')',
                     endpointValues);
             }
             catch {

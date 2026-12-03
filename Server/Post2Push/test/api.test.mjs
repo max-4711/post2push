@@ -67,16 +67,17 @@ test('pushing updates the channel timestamp and reports settled delivery results
     assert.equal(sent[0].options.TTL, 600);
 });
 
-test('updating a client refreshes its activity timestamp even if its data is unchanged', async t => {
+test('updating a client re-enables delivery and refreshes activity even if its data is unchanged', async t => {
     const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
 
     assert.equal((await request('PUT', '/clients/token', { DeliveryDetails: deliveryDetails })).status, 200);
     assert.equal((await request('PUT', '/clients/token', { DeliveryDetails: deliveryDetails, Name: 'Phone' })).status, 200);
 
     assert(queries.every(q => q.sql.includes('modification_timestamp = CURRENT_TIMESTAMP')));
+    assert(queries.every(q => q.sql.includes('delivery_disabled = 0')));
 });
 
-test('push removes expired clients without deleting clients on temporary failures', async t => {
+test('push disables only expired endpoints and preserves their last activity', async t => {
     const expired = { ...deliveryDetails, endpoint: 'https://push.example.net/expired-410' };
     const notFound = { ...deliveryDetails, endpoint: 'https://push.example.net/expired-404' };
     const temporaryFailure = { ...deliveryDetails, endpoint: 'https://push.example.net/temporary' };
@@ -98,14 +99,108 @@ test('push removes expired clients without deleting clients on temporary failure
         status: 200,
         body: { Message: 'Push notifications sent.', Errors: 3, Successful: 1, Total: 4 }
     });
-    const removals = queries.filter(q => q.sql.startsWith('DELETE FROM client'));
-    assert.equal(removals.length, 2);
-    assert.deepEqual(removals.map(q => q.values), [
+    const disabled = queries.filter(q => q.sql.startsWith('UPDATE client SET delivery_disabled = 1'));
+    assert.equal(disabled.length, 2);
+    assert.deepEqual(disabled.map(q => q.values), [
         ['client-1', JSON.stringify(expired)],
         ['client-2', JSON.stringify(notFound)]
     ]);
-    assert(removals.every(q => q.sql.includes('delivery_details_hash = SHA2(?, 256)')),
-        'cleanup must not delete an endpoint updated while the request was in flight');
+    assert(disabled.every(q => q.sql.includes('delivery_details_hash = SHA2(?, 256)')),
+        'a failure must not disable an endpoint updated while the request was in flight');
+    assert(disabled.every(q => q.sql.includes('modification_timestamp = modification_timestamp')),
+        'disabling must suppress the automatic ON UPDATE timestamp');
+    assert.equal(queries.some(q => q.sql.startsWith('DELETE')), false);
+    const activity = queries.filter(q => q.sql.includes('client SET modification_timestamp'));
+    assert.deepEqual(activity.map(q => q.values), [['client-0', JSON.stringify(deliveryDetails)]]);
+});
+
+test('request, authentication, rate-limit and server errors do not disable delivery or record activity', async t => {
+    const statuses = [400, 401, 403, 413, 429, 500, 503];
+    const receivers = statuses.map(status => ({ ...deliveryDetails, endpoint: 'https://push.example.net/' + status }));
+    const { queries, request } = await startApp(t, channelDatabase(receivers), async receiver => {
+        throw Object.assign(new Error('provider rejected'), { statusCode: Number(new URL(receiver.endpoint).pathname.slice(1)) });
+    });
+
+    const response = await request('POST', '/channels/news/push', pushRequest);
+    assert.equal(response.body.Errors, statuses.length);
+    assert.equal(response.body.Successful, 0);
+    assert.equal(queries.some(q => q.sql.startsWith('UPDATE client') || q.sql.startsWith('DELETE')), false);
+});
+
+test('disabled clients are skipped until PUT updates their details without losing subscriptions', async t => {
+    let stored = JSON.stringify(deliveryDetails);
+    let disabled = false;
+    let sends = 0;
+    const updated = { ...deliveryDetails, endpoint: 'https://push.example.net/replacement' };
+    const { queries, request } = await startApp(t, (sql, values) => {
+        if (sql.startsWith('SELECT push_secret')) return [{ push_secret: 'push-secret', icon_url: null }];
+        if (sql.startsWith('SELECT cl.token')) {
+            assert.match(sql, /cl\.delivery_disabled = 0/);
+            return disabled ? [] : [{ token: 'client-token', delivery_details: stored }];
+        }
+        if (sql.startsWith('UPDATE client SET delivery_disabled = 1')) {
+            if (values[0] === 'client-token' && values[1] === stored) disabled = true;
+        }
+        else if (sql.startsWith('UPDATE client SET delivery_details')) {
+            assert.match(sql, /delivery_disabled = 0/);
+            stored = values[0];
+            disabled = false;
+        }
+        else if (sql.startsWith('INSERT INTO client')) {
+            throw new DatabaseError({ errno: 1062, fatal: false });
+        }
+        else if (sql.startsWith('SELECT token FROM client')) return [{ token: 'client-token' }];
+        else if (sql.startsWith('SELECT token FROM subscription')) return [{ token: 'subscription-token' }];
+        else if (!sql.startsWith('UPDATE')) throw new Error('Unexpected query: ' + sql);
+        return { affectedRows: 1 };
+    }, async receiver => {
+        sends++;
+        if (receiver.endpoint === deliveryDetails.endpoint) throw Object.assign(new Error('gone'), { statusCode: 410 });
+    });
+
+    assert.equal((await request('POST', '/channels/news/push', pushRequest)).body.Errors, 1);
+    assert.equal(disabled, true);
+    assert.equal((await request('POST', '/clients', { DeliveryDetails: deliveryDetails })).status, 200);
+    assert.equal(disabled, true, 'duplicate registration must not re-enable an expired endpoint');
+    assert.deepEqual((await request('POST', '/channels/news/push', pushRequest)).body,
+        { Message: 'Push notifications sent.', Errors: 0, Successful: 0, Total: 0 });
+    assert.equal(sends, 1);
+    assert.equal((await request('PUT', '/clients/client-token', { DeliveryDetails: updated })).status, 200);
+    assert.equal((await request('POST', '/channels/news/push', pushRequest)).body.Successful, 1);
+    assert.equal(sends, 2);
+    assert.deepEqual((await request('GET', '/clients/client-token')).body, { Subscriptions: ['subscription-token'] });
+    assert.equal(queries.some(q => q.sql.startsWith('DELETE')), false);
+});
+
+test('a delayed expired-endpoint response does not disable updated delivery details', async t => {
+    let stored = JSON.stringify(deliveryDetails);
+    let disabled = false;
+    let beginSend;
+    const sending = new Promise(resolve => { beginSend = resolve; });
+    let finishSend;
+    const finish = new Promise(resolve => { finishSend = resolve; });
+    const { request } = await startApp(t, (sql, values) => {
+        if (sql.startsWith('SELECT push_secret')) return [{ push_secret: 'push-secret', icon_url: null }];
+        if (sql.startsWith('SELECT cl.token')) return [{ token: 'client-token', delivery_details: stored }];
+        if (sql.startsWith('UPDATE client SET delivery_details')) stored = values[0];
+        if (sql.startsWith('UPDATE client SET delivery_disabled = 1')) {
+            assert.match(sql, /token = \? AND delivery_details_hash = SHA2\(\?, 256\)/);
+            if (values[0] === 'client-token' && values[1] === stored) disabled = true;
+        }
+        return { affectedRows: 1 };
+    }, async () => {
+        beginSend();
+        await finish;
+        throw Object.assign(new Error('gone'), { statusCode: 410 });
+    });
+
+    const pushing = request('POST', '/channels/news/push', pushRequest);
+    await sending;
+    const updated = { ...deliveryDetails, endpoint: 'https://push.example.net/new-endpoint' };
+    assert.equal((await request('PUT', '/clients/client-token', { DeliveryDetails: updated })).status, 200);
+    finishSend();
+    assert.equal((await pushing).body.Errors, 1);
+    assert.equal(disabled, false);
 });
 
 test('purge removes never-pushed channels only after one year from creation', async t => {
@@ -116,6 +211,8 @@ test('purge removes never-pushed channels only after one year from creation', as
     const channelPurge = queries.find(q => q.sql.startsWith('DELETE FROM channel'));
     assert.match(channelPurge.sql, /last_push_timestamp IS NULL AND creation_timestamp < \(NOW\(\) - INTERVAL 365 DAY\)/);
     assert.match(channelPurge.sql, /name <> 'TestChannel'/);
+    const clientPurge = queries.find(q => q.sql.startsWith('DELETE FROM client'));
+    assert.match(clientPurge.sql, /delivery_disabled = 1 AND modification_timestamp < \(NOW\(\) - INTERVAL 365 DAY\)/);
 });
 
 test('push payload honours optional fields and does not treat "false" as persistent', async t => {
@@ -170,7 +267,7 @@ test('subscribing to a protected channel requires the matching subscription secr
     const { request } = await startApp(t, sql => {
         if (sql.startsWith('SELECT token FROM subscription')) return [];
         if (sql.startsWith('SELECT subscription_secret')) return [{ subscription_secret: 'subscribe-secret' }];
-        if (sql.startsWith('SELECT delivery_details')) return [{ delivery_details: JSON.stringify(deliveryDetails) }];
+        if (sql.startsWith('SELECT delivery_details')) return [{ delivery_details: JSON.stringify(deliveryDetails), delivery_disabled: 0 }];
         return { affectedRows: 1 };
     });
     const body = { ChannelName: 'news', ClientToken: 'client-token' };
@@ -182,16 +279,16 @@ test('subscribing to a protected channel requires the matching subscription secr
     assert.match(created.body.SubscriptionToken, /^[A-Za-z0-9]{45}$/);
 });
 
-test('an expired endpoint found by the subscription confirmation push is removed', async t => {
-    let observeRemoval;
-    const removalObserved = new Promise(resolve => { observeRemoval = resolve; });
+test('an expired endpoint found by the subscription confirmation push is disabled', async t => {
+    let observeDisabled;
+    const disabledObserved = new Promise(resolve => { observeDisabled = resolve; });
     const queries = [];
     const database = {
         async query(sql, values = []) {
             queries.push({ sql, values });
             if (sql.startsWith('SELECT token FROM subscription')) return [{ token: 'subscription-token' }];
-            if (sql.startsWith('SELECT delivery_details')) return [{ delivery_details: JSON.stringify(deliveryDetails) }];
-            if (sql.startsWith('DELETE FROM client')) observeRemoval();
+            if (sql.startsWith('SELECT delivery_details')) return [{ delivery_details: JSON.stringify(deliveryDetails), delivery_disabled: 0 }];
+            if (sql.startsWith('UPDATE client SET delivery_disabled = 1')) observeDisabled();
             return { affectedRows: 1 };
         }
     };
@@ -209,10 +306,29 @@ test('an expired endpoint found by the subscription confirmation push is removed
         body: JSON.stringify({ ChannelName: 'news', ClientToken: 'client-token' })
     });
     await response.json();
-    await removalObserved;
+    await disabledObserved;
 
-    const removal = queries.find(q => q.sql.startsWith('DELETE FROM client'));
-    assert.deepEqual(removal.values, ['client-token', JSON.stringify(deliveryDetails)]);
+    const disabled = queries.find(q => q.sql.startsWith('UPDATE client SET delivery_disabled = 1'));
+    assert.deepEqual(disabled.values, ['client-token', JSON.stringify(deliveryDetails)]);
+});
+
+test('new and existing subscriptions skip confirmations for disabled clients', async t => {
+    for (const existing of [false, true]) {
+        const { queries, request } = await startApp(t, sql => {
+            if (sql.startsWith('SELECT token FROM subscription')) return existing ? [{ token: 'subscription-token' }] : [];
+            if (sql.startsWith('SELECT subscription_secret')) return [{ subscription_secret: null }];
+            if (sql.startsWith('SELECT delivery_details')) {
+                assert.match(sql, /delivery_disabled/);
+                return [{ delivery_details: JSON.stringify(deliveryDetails), delivery_disabled: 1 }];
+            }
+            if (sql.startsWith('INSERT INTO subscription')) return { affectedRows: 1 };
+            throw new Error('Unexpected query: ' + sql);
+        }, async () => assert.fail('disabled client must not receive a confirmation'));
+        assert.equal((await request('POST', '/subscriptions', { ChannelName: 'news', ClientToken: 'client-token' })).status,
+            existing ? 200 : 201);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(queries.some(q => q.sql.startsWith('UPDATE') || q.sql.startsWith('DELETE')), false);
+    }
 });
 
 test('fractional message TTLs are sent as whole seconds', async t => {
@@ -243,7 +359,7 @@ test('a concurrently created subscription returns the existing token instead of 
             return subscriptionSelects++ === 0 ? [] : [{ token: 'concurrent-token' }];
         }
         if (sql.startsWith('SELECT subscription_secret')) return [{ subscription_secret: null }];
-        if (sql.startsWith('SELECT delivery_details')) return [{ delivery_details: JSON.stringify(deliveryDetails) }];
+        if (sql.startsWith('SELECT delivery_details')) return [{ delivery_details: JSON.stringify(deliveryDetails), delivery_disabled: 0 }];
         if (sql.startsWith('INSERT')) throw new DatabaseError({ errno: 1062, fatal: false });
         throw new Error('Unexpected query: ' + sql);
     });
