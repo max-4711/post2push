@@ -90,8 +90,30 @@ The project began as a learning project; the backend had `.ts` files but used
    replaced by one typed `NotificationPayload` (worker contract unchanged).
 4. **Open:** runtime dependency upgrades (Express 5, `mysql` -> `mysql2`,
    current `web-push`), reviewed separately.
-5. **Open:** browser client and service worker modernization (TypeScript,
-   no duplicated fetch/registration code).
+5. **Done:** strict TypeScript browser client and service worker, shared
+   fetch/registration/storage helpers, device-local 24-hour notification history,
+   remembered-channel re-subscription, invitation links, and bilingual responsive
+   UI. Browser regression tests use jsdom, fake IndexedDB, and simulated worker
+   events; actual device delivery remains a manual check.
+
+### Browser implementation
+
+- Browser sources live in `Server/Post2Push/browser/`, compiled by separate DOM
+  and Web Worker TypeScript configurations into `dist/public`. `public/` contains
+  static assets only. Build copies these assets before generating API docs;
+  packaging configures the compiled scripts and static files together.
+- `shared.ts` emits a classic-script namespace used by the page and via
+  `importScripts` by `worker.js`, keeping the existing worker URL/scope. It
+  validates stored/external data at runtime; history uses IndexedDB transactions
+  rather than read/modify/write arrays to avoid losing concurrent deliveries.
+- Re-subscription credentials are stored only after an accepted subscription.
+  The user agreed to storing plaintext channel secrets on the device, with
+  explicit privacy guidance. Legacy cookies cannot recover channel names or
+  secrets; never infer them from tokens.
+- Retention is based on receipt time. The user accepted browser-managed cleanup
+  on push, open/resume, and while visible, not an exact background timer.
+- UI language follows browser preferences (German/English, English fallback).
+  Backend notification payloads and confirmation text remain compatible.
 
 ### Fixed findings (2026-12-02)
 

@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node app",
-    "build": "tsc --outDir dist --sourceMap false && node scripts/openapi.mjs",
+    "build": "tsc --outDir dist --sourceMap false && tsc -p browser/tsconfig.json && tsc -p browser/tsconfig.worker.json && node scripts/browser.mjs && node scripts/openapi.mjs",
     "test": "node --test scripts/*.test.mjs test/*.test.mjs",
     "package": "node scripts/package.mjs"
   },
@@ -27,6 +27,8 @@
     "@types/mysql": "^2.15.28",
     "@types/node": "^24.0.0",
     "@types/web-push": "^3.6.4",
+    "fake-indexeddb": "^6.2.4",
+    "jsdom": "^27.0.1",
     "swagger-jsdoc": "6.2.8",
     "swagger-ui-dist": "5.36.0",
     "typescript": "5.9.3"

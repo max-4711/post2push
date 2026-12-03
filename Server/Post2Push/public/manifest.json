@@ -1,7 +1,7 @@
 {
-    "name": "post2push API helper",
+    "name": "Post2Push",
     "short_name": "post2push",
-    "description": "Web-Oberfl\u00E4che zum einfachen Zugriff auf die post2push API",
+    "description": "Your push notifications and subscriptions in one place",
     "id": "/post2push/public/",
     "icons": [
       {
@@ -26,6 +26,6 @@
     },
     "display": "standalone",
     "orientation": "any",
-    "background_color": "#3a0647",
-    "theme_color": "#052767"
+    "background_color": "#f2f5f4",
+    "theme_color": "#137568"
   }
