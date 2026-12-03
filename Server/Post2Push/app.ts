@@ -8,7 +8,8 @@ const config = new AppConfig();
 const app = createApp({
     config,
     database: createMysqlDatabase(new DbConfig()),
-    sendPush: createWebPushSender(config)
+    sendPush: createWebPushSender(config),
+    trustProxy: config.trustProxy
 });
 
 let port = 60000;

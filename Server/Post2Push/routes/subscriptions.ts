@@ -2,7 +2,7 @@
  * /subscriptions/...
  */
 import express = require('express');
-import type { WriteResult } from '../database';
+import { DatabaseError, WriteResult } from '../database';
 import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken, secretsEqual } from '../helpers/tokens';
@@ -78,6 +78,8 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
      *         $ref: '#/components/responses/Unauthorized'
      *       '406':
      *         $ref: '#/components/responses/NotAcceptable'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      * components:
@@ -106,7 +108,7 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
                 'SELECT delivery_details FROM client WHERE token = ?', [clientToken]);
             res.status(200).json({ Message: 'Subscription already present!', SubscriptionToken: existing.token });
             if (client !== undefined) {
-                void sendInBackground(sendPush, client.delivery_details,
+                void sendInBackground(sendPush, config.pushServiceHosts, client.delivery_details,
                     confirmation(config, 'Es funktioniert, du hast ' + channelName + ' abonniert. Wirklich.'),
                     { TTL: confirmationTtlSeconds }).then(async result => {
                         if (result.expired[0]) {
@@ -140,12 +142,27 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
         }
 
         const subscriptionToken = generateToken(45);
-        await database.query<WriteResult>(
-            'INSERT INTO subscription (token, channel_name, client_token) VALUES (?, ?, ?)',
-            [subscriptionToken, channelName, clientToken]);
+        try {
+            await database.query<WriteResult>(
+                'INSERT INTO subscription (token, channel_name, client_token) VALUES (?, ?, ?)',
+                [subscriptionToken, channelName, clientToken]);
+        }
+        catch (error) {
+            if (!(error instanceof DatabaseError && error.isDuplicateKey)) {
+                throw error;
+            }
+            // A concurrent request created the subscription (and sends its confirmation).
+            const [concurrent] = await database.query<{ token: string }[]>(
+                'SELECT token FROM subscription WHERE channel_name = ? AND client_token = ?', [channelName, clientToken]);
+            if (concurrent === undefined) {
+                throw error;
+            }
+            res.status(200).json({ Message: 'Subscription already present!', SubscriptionToken: concurrent.token });
+            return;
+        }
 
         res.status(201).json({ Message: 'Subscription created', SubscriptionToken: subscriptionToken });
-        void sendInBackground(sendPush, client.delivery_details,
+        void sendInBackground(sendPush, config.pushServiceHosts, client.delivery_details,
             confirmation(config, 'Es funktioniert, du hast ' + channelName + ' abonniert.'),
             { TTL: confirmationTtlSeconds }).then(async result => {
                 if (result.expired[0]) {
@@ -188,6 +205,8 @@ export function createSubscriptionRouter({ config, database, sendPush }: RouteDe
      *           application/json:
      *             schema:
      *               $ref: '#/components/schemas/Error'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      */

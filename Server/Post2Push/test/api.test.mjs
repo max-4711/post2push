@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url);
 const { createApp } = require('../dist/application.js');
 const { DatabaseError } = require('../dist/database.js');
 
-const config = { channelcreationsecret: 'creation-secret', applicationUrl: 'push.example.com/p2p', baseRoute: '/p2p' };
+const config = { channelcreationsecret: 'creation-secret', applicationUrl: 'push.example.com/p2p', baseRoute: '/p2p', pushServiceHosts: ['push.example.net', '*.push.example.org'] };
 const deliveryDetails = { endpoint: 'https://push.example.net/abc', expirationTime: null, keys: { p256dh: 'key', auth: 'auth' } };
 
 /** Starts the app with a scripted fake database; `respond(sql, values)` returns each query's result. */
@@ -213,4 +213,192 @@ test('an expired endpoint found by the subscription confirmation push is removed
 
     const removal = queries.find(q => q.sql.startsWith('DELETE FROM client'));
     assert.deepEqual(removal.values, ['client-token', JSON.stringify(deliveryDetails)]);
+});
+
+test('fractional message TTLs are sent as whole seconds', async t => {
+    const sent = [];
+    const { request } = await startApp(t, channelDatabase([deliveryDetails]), async (_receiver, _payload, options) => {
+        sent.push(options);
+    });
+
+    await request('POST', '/channels/news/push', { ...pushRequest, MessageTtl: 0.01 });
+    await request('POST', '/channels/news/push', { ...pushRequest, MessageTtl: 1.5 });
+
+    assert.deepEqual(sent.map(options => options.TTL), [1, 90]);
+});
+
+test('delivery details exceeding the database column are rejected', async t => {
+    const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
+    const oversized = { ...deliveryDetails, keys: { p256dh: 'key', auth: 'x'.repeat(65536) } };
+
+    assert.equal((await request('POST', '/clients', { DeliveryDetails: oversized })).status, 400);
+    assert.equal((await request('PUT', '/clients/token', { DeliveryDetails: oversized })).status, 400);
+    assert.equal(queries.length, 0);
+});
+
+test('a concurrently created subscription returns the existing token instead of an error', async t => {
+    let subscriptionSelects = 0;
+    const { request } = await startApp(t, sql => {
+        if (sql.startsWith('SELECT token FROM subscription')) {
+            return subscriptionSelects++ === 0 ? [] : [{ token: 'concurrent-token' }];
+        }
+        if (sql.startsWith('SELECT subscription_secret')) return [{ subscription_secret: null }];
+        if (sql.startsWith('SELECT delivery_details')) return [{ delivery_details: JSON.stringify(deliveryDetails) }];
+        if (sql.startsWith('INSERT')) throw new DatabaseError({ errno: 1062, fatal: false });
+        throw new Error('Unexpected query: ' + sql);
+    });
+
+    const response = await request('POST', '/subscriptions', { ChannelName: 'news', ClientToken: 'client-token' });
+
+    assert.deepEqual(response, { status: 200, body: { Message: 'Subscription already present!', SubscriptionToken: 'concurrent-token' } });
+});
+
+test('client endpoints must belong to an allowed push service', async t => {
+    const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
+    const at = endpoint => ({ DeliveryDetails: { ...deliveryDetails, endpoint } });
+
+    assert.equal((await request('POST', '/clients', at('https://push.example.net/abc'))).status, 201);
+    assert.equal((await request('POST', '/clients', at('https://eu.push.example.org/abc'))).status, 201);
+    for (const endpoint of ['https://internal.example.com/abc', 'https://push.example.net:8443/abc', 'https://push.example.org/abc',
+        'https://evil.com;.push.example.org/abc', 'https://evil.com%3b.push.example.org/abc']) {
+        assert.equal((await request('POST', '/clients', at(endpoint))).status, 400, endpoint);
+        assert.equal((await request('PUT', '/clients/token', at(endpoint))).status, 400, endpoint);
+    }
+    assert.equal(queries.length, 2);
+});
+
+test('pushes skip stored clients of disallowed push services without removing them', async t => {
+    const disallowed = { ...deliveryDetails, endpoint: 'https://internal.example.com/abc' };
+    const sent = [];
+    const { queries, request } = await startApp(t, channelDatabase([deliveryDetails, disallowed]), async receiver => {
+        sent.push(receiver.endpoint);
+    });
+
+    const response = await request('POST', '/channels/news/push', pushRequest);
+
+    assert.deepEqual(response.body, { Message: 'Push notifications sent.', Errors: 1, Successful: 1, Total: 2 });
+    assert.deepEqual(sent, [deliveryDetails.endpoint]);
+    assert(!queries.some(q => q.sql.startsWith('DELETE')));
+});
+
+test('only delivery-relevant fields of DeliveryDetails are stored, in the client\'s field order', async t => {
+    const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
+
+    await request('POST', '/clients', { DeliveryDetails: { keys: { auth: 'auth', p256dh: 'key', extra: 1 }, padding: 'x', endpoint: deliveryDetails.endpoint } });
+    await request('PUT', '/clients/token', { DeliveryDetails: { ...deliveryDetails, expirationTime: 1700000000000, extra: true } });
+    const invalid = await request('POST', '/clients', { DeliveryDetails: { ...deliveryDetails, expirationTime: 'soon' } });
+
+    assert.deepEqual(queries.map(q => q.values[q.sql.startsWith('INSERT') ? 2 : 0]), [
+        JSON.stringify({ keys: { auth: 'auth', p256dh: 'key' }, endpoint: deliveryDetails.endpoint }),
+        JSON.stringify({ endpoint: deliveryDetails.endpoint, expirationTime: 1700000000000, keys: { p256dh: 'key', auth: 'auth' } })
+    ]);
+    assert.equal(invalid.status, 400);
+});
+
+test('notifications exceeding the Web Push size limit are rejected before any side effect', async t => {
+    let pushes = 0;
+    const { queries, request } = await startApp(t, channelDatabase([deliveryDetails]), async () => { pushes++; });
+
+    const response = await request('POST', '/channels/news/push', { ...pushRequest, MessageContent: 'ä'.repeat(2000) });
+
+    assert.equal(response.status, 400);
+    assert.match(response.body.Error, /size limit/);
+    assert.deepEqual(queries.map(q => q.sql.split(' ')[0]), ['SELECT']);
+    assert.equal(pushes, 0);
+    assert.equal((await request('POST', '/channels/news/push', { ...pushRequest, MessageContent: 'a'.repeat(3000) })).status, 200);
+});
+
+test('ActionUrl and IconUrl must be http(s) URLs', async t => {
+    const { request } = await startApp(t, sql => sql.startsWith('SELECT push_secret')
+        ? [{ push_secret: 'push-secret', icon_url: null }]
+        : sql.startsWith('SELECT') ? [] : { affectedRows: 1 });
+    const administration = { ChannelCreationSecret: config.channelcreationsecret };
+
+    for (const url of ['javascript:alert(1)', 'ftp://example.com/icon.png', 'example.com/icon.png']) {
+        assert.equal((await request('POST', '/channels/news/push', { ...pushRequest, ActionUrl: url })).status, 400, url);
+        assert.equal((await request('POST', '/channels', { ...administration, Name: 'news', IconUrl: url })).status, 400, url);
+        assert.equal((await request('PUT', '/channels/news', { ...administration, IconUrl: url })).status, 400, url);
+    }
+    assert.equal((await request('POST', '/channels/news/push', { ...pushRequest, ActionUrl: 'http://example.com/a' })).status, 200);
+    assert.equal((await request('POST', '/channels', { ...administration, Name: 'news', IconUrl: '' })).status, 201);
+    assert.equal((await request('PUT', '/channels/news', { ...administration, IconUrl: 'https://example.com/i.png' })).status, 200);
+});
+
+/** Starts the app behind a trusted loopback proxy, so requests can choose their client address. */
+async function startProxiedApp(t, respond, rateLimits) {
+    const database = { async query(sql) { return respond(sql); } };
+    const server = createApp({ config, database, sendPush: async () => {}, trustProxy: 'loopback', rateLimits }).listen(0);
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => server.close());
+    return async (method, path, body, clientAddress) => {
+        const response = await fetch(`http://127.0.0.1:${server.address().port}/p2p${path}`, {
+            method,
+            headers: { 'content-type': 'application/json', ...(clientAddress === undefined ? {} : { 'x-forwarded-for': clientAddress }) },
+            body: JSON.stringify(body)
+        });
+        return { status: response.status, retryAfter: response.headers.get('retry-after') };
+    };
+}
+
+const generousLimit = { maximum: 1000, windowMilliseconds: 60_000 };
+
+test('repeated failed authentication blocks the client address temporarily', async t => {
+    const request = await startProxiedApp(t, () => ({ affectedRows: 1 }),
+        { failedAuthentication: { maximum: 2, windowMilliseconds: 60_000 }, clientRegistration: generousLimit });
+    const wrong = { ChannelCreationSecret: 'wrong' };
+    const right = { ChannelCreationSecret: config.channelcreationsecret };
+
+    assert.equal((await request('DELETE', '/', wrong, '203.0.113.7')).status, 401);
+    assert.equal((await request('PUT', '/channels/news', wrong, '203.0.113.7')).status, 401);
+    const blocked = await request('DELETE', '/', right, '203.0.113.7');
+    assert.equal(blocked.status, 429);
+    assert(Number(blocked.retryAfter) > 0 && Number(blocked.retryAfter) <= 60);
+    assert.equal((await request('POST', '/subscriptions', { ChannelName: 'news', ClientToken: 'x' }, '203.0.113.7')).status, 429);
+    assert.equal((await request('DELETE', '/', right, '203.0.113.8')).status, 200, 'other addresses are unaffected');
+    assert.equal((await request('POST', '/clients', { DeliveryDetails: deliveryDetails }, '203.0.113.7')).status, 201,
+        'client registration is limited separately');
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+        assert.equal((await request('DELETE', '/', wrong)).status, 401, 'loopback peers without proxy headers are not limited');
+    }
+});
+
+test('parallel failed authentications cannot exceed the limit', async t => {
+    const request = await startProxiedApp(t, async sql => {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        return sql.startsWith('SELECT push_secret') ? [{ push_secret: 'push-secret', icon_url: null }] : [];
+    }, { failedAuthentication: { maximum: 2, windowMilliseconds: 60_000 }, clientRegistration: generousLimit });
+
+    const statuses = await Promise.all(Array.from({ length: 6 }, () =>
+        request('POST', '/channels/news/push', { ...pushRequest, PushSecret: 'wrong' }, '203.0.113.20')));
+
+    assert.deepEqual(statuses.map(response => response.status).sort(), [401, 401, 429, 429, 429, 429]);
+    assert.equal((await request('POST', '/channels/news/push', pushRequest, '203.0.113.21')).status, 200,
+        'successful requests are not counted');
+});
+
+test('client registrations are limited per address and IPv6 /64 prefix', async t => {
+    const request = await startProxiedApp(t, () => ({ affectedRows: 1 }), { failedAuthentication: generousLimit, clientRegistration: { maximum: 2, windowMilliseconds: 60_000 } });
+    const register = address => request('POST', '/clients', { DeliveryDetails: deliveryDetails }, address);
+
+    assert.equal((await register('2001:db8:1:2::1')).status, 201);
+    assert.equal((await register('2001:db8:1:2:ffff::9')).status, 201);
+    assert.equal((await register('2001:db8:1:2::abcd')).status, 429);
+    assert.equal((await register('2001:db8:1:3::1')).status, 201);
+    assert.equal((await register('::ffff:198.51.100.1')).status, 201);
+    assert.equal((await register('198.51.100.1')).status, 201);
+    assert.equal((await register('198.51.100.1')).status, 429);
+});
+
+test('responses carry basic security headers and do not reveal the framework', async t => {
+    const server = createApp({ config, database: { query: async () => [] }, sendPush: async () => {} }).listen(0);
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => server.close());
+
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/p2p/`);
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('x-powered-by'), null);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
 });

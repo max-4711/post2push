@@ -115,11 +115,61 @@ The project began as a learning project; the backend had `.ts` files but used
 - Expired Web Push endpoints (provider HTTP 404/410) now remove their client row
   and cascading subscriptions; temporary failures leave the client intact.
 
+### Fixed findings (2026-12-04)
+
+- `web-push` has no default request timeout: one unresponsive endpoint (anyone can
+  register one) kept the push request open forever and skipped activity and expiry
+  bookkeeping. Push-service requests now time out after 30 seconds.
+- Fractional `MessageTtl` values produced non-integer `TTL` headers that push
+  services reject; the TTL is now rounded up to whole seconds.
+- `DeliveryDetails` larger than the 64 KiB `TEXT` column (the JSON body limit is
+  100 KB) caused a 500 or silent truncation; they are now rejected with 400.
+- Concurrent identical subscription requests returned 500 on the unique key;
+  the losing request now returns the existing token (200).
+
+### Agreed hardening (2026-12-04)
+
+Behavior changes agreed after the 2026-12-04 review (details in the README's
+"Abuse protection" section):
+
+- **SSRF:** client endpoints must match `PUSH_SERVICE_HOSTS` (default: browser
+  push services; custom hosts can be added; `*` disables the check). Dispatch
+  re-checks stored endpoints, skipping disallowed ones without deleting them.
+- Notifications whose serialized payload exceeds 3993 bytes (the 4096-byte Web
+  Push limit after aes128gcm overhead) are rejected with 400 before any side
+  effect, instead of being sent and failing at every push service.
+- `ActionUrl` and `IconUrl` must be http(s) URLs (empty strings still mean
+  "none"). Existing stored icon URLs are not re-validated.
+- In-memory rate limiting per client address (IPv6 /64): failed authentications
+  (401) on channel, subscription, and purge routes, and client registrations
+  (201). Loopback/unknown addresses are exempt; `TRUST_PROXY` configures proxy
+  trust.
+- Only `endpoint`, `expirationTime`, and `keys.p256dh`/`keys.auth` of
+  `DeliveryDetails` are stored, keeping the client's field order (browsers
+  differ) so hashes of existing registrations stay identical.
+- Allowed hosts must be plain DNS names: web-push connects via the legacy
+  `url.parse`, which resolves e.g. `https://evil.com;.notify.windows.com/` to
+  `evil.com` while the WHATWG `URL` parser reports a matching host.
+- Rate-limited requests are counted on arrival (refunded for other outcomes),
+  so parallel requests cannot exceed the limit.
+- `X-Powered-By` removed; `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer` added.
+
 ### Open follow-ups
 
-- **SSRF risk:** anyone can register a client whose endpoint the server then
-  POSTs to. Endpoints are now restricted to `https:` URLs; consider an allowlist
-  of known push-service hosts.
+- **Verify `TRUST_PROXY` in production:** it is unknown how cPanel/Passenger
+  presents client addresses. If the rate-limiting warning about loopback/unknown
+  addresses is logged, configure `TRUST_PROXY`; without it, rate limiting is
+  inactive for all proxied requests.
+- **Proposed, declined for now:** store push and subscription secrets hashed
+  (would need a migration script for existing installations).
+- Client deduplication hashes the serialized delivery details, not the endpoint:
+  the same endpoint with different keys or `expirationTime` creates another
+  client (duplicate notifications). Uniqueness per endpoint would need a migration.
+- `DeliveryDetails` keys are not validated (`p256dh` must decode to 65 bytes,
+  `auth` to 16); invalid keys only fail when pushing.
+- Push responses reveal whether a channel exists (400 before the secret check,
+  401 after); channel names are not secret, so this is accepted for now.
 - Channel creation for an existing name now returns 409 instead of 500.
 - User-facing notification texts are still German (`Schließen` action, subscription
   confirmation `Es funktioniert, ...`); decide on the UI language before changing them.

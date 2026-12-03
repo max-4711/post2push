@@ -1,18 +1,33 @@
 import express = require('express');
 import path = require('path');
 import { errorHandler, notFound } from './http/errors';
+import { createRateLimiting, defaultRateLimits, RateLimits } from './http/rate-limit';
 import { createBaseRouter } from './routes/base';
 import { createChannelRouter } from './routes/channels';
 import { createClientRouter } from './routes/clients';
 import type { RouteDependencies } from './routes/shared';
 import { createSubscriptionRouter } from './routes/subscriptions';
 
+export interface ApplicationDependencies extends RouteDependencies {
+    /** Express `trust proxy` setting used to determine client addresses; undefined trusts no proxy. */
+    trustProxy?: number | string;
+    rateLimits?: RateLimits;
+}
+
 /** Builds the Express application without opening a port, so tests can inject fakes. */
-export function createApp(dependencies: RouteDependencies): express.Express {
+export function createApp(dependencies: ApplicationDependencies): express.Express {
     const { baseRoute } = dependencies.config;
     const app = express();
+    app.disable('x-powered-by');
+    if (dependencies.trustProxy !== undefined) {
+        app.set('trust proxy', dependencies.trustProxy);
+    }
+    const rateLimiting = createRateLimiting(dependencies.rateLimits ?? defaultRateLimits);
 
     app.use((_req, res, next) => {
+        res.header('X-Content-Type-Options', 'nosniff');
+        res.header('X-Frame-Options', 'DENY');
+        res.header('Referrer-Policy', 'no-referrer');
         res.header('Access-Control-Allow-Origin', '*');
         res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept');
         res.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, PUT, PATCH, OPTIONS, HEAD');
@@ -20,6 +35,11 @@ export function createApp(dependencies: RouteDependencies): express.Express {
     });
     app.use(express.json());
     app.use(baseRoute + '/public', express.static(path.join(__dirname, 'public')));
+
+    // Routes that check secrets; clients failing too often are temporarily blocked from them.
+    app.delete([baseRoute, baseRoute + '/'], rateLimiting.failedAuthentication);
+    app.use([baseRoute + '/channels', baseRoute + '/subscriptions'], rateLimiting.failedAuthentication);
+    app.post([baseRoute + '/clients', baseRoute + '/clients/'], rateLimiting.clientRegistration);
 
     app.use(baseRoute + '/', createBaseRouter(dependencies));
     app.use(baseRoute + '/channels', createChannelRouter(dependencies));

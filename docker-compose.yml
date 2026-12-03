@@ -39,6 +39,8 @@ services:
       VAPID_CONTACT_INFO: ${VAPID_CONTACT_INFO:?Set VAPID_CONTACT_INFO in .env}
       BASE_ROUTE: ${BASE_ROUTE:-post2push}
       APP_URL: ${APP_URL:-localhost:60000/post2push}
+      PUSH_SERVICE_HOSTS: ${PUSH_SERVICE_HOSTS:-default}
+      TRUST_PROXY: ${TRUST_PROXY:-}
 
 volumes:
   db-data:
