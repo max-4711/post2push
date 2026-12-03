@@ -12,6 +12,24 @@ const configuration = {
     VAPID_PUBLIC_KEY: Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url')
 };
 
+test('activity collection, OIDC administration, and scraping require independent explicit settings', t => {
+    t.mock.property(process, 'env', {
+        ...configuration, CHANNEL_CREATION_SECRET: 'test', VAPID_PRIVATE_KEY: 'test', VAPID_CONTACT_INFO: 'test@example.com'
+    });
+    assert.deepEqual(new AppConfig().activity, { management: false, logging: false, metricsToken: undefined });
+    process.env.NOTIFICATION_LOG_ENABLED = 'true';
+    assert.equal(new AppConfig().activity.logging, true);
+    assert.equal(new AppConfig().adminAuth, undefined);
+    process.env.METRICS_BEARER_TOKEN = 'short';
+    assert.throws(() => new AppConfig(), /METRICS_BEARER_TOKEN/);
+    process.env.METRICS_BEARER_TOKEN = 'f'.repeat(64);
+    assert.equal(new AppConfig().activity.metricsToken, process.env.METRICS_BEARER_TOKEN);
+    process.env.MANAGEMENT_ENABLED = 'yes';
+    assert.throws(() => new AppConfig(), /MANAGEMENT_ENABLED/);
+    process.env.MANAGEMENT_ENABLED = 'true';
+    assert.throws(() => new AppConfig(), /OIDC_ISSUER/);
+});
+
 test('public settings configure URLs, service worker scope and manifest consistently', () => {
     const values = publicConfiguration(configuration);
     assert.equal(configurePublicFile('client.js',

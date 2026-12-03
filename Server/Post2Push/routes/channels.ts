@@ -7,6 +7,7 @@ import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, nonEmpty, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken, secretsEqual } from '../helpers/tokens';
 import { dispatch, maximumPayloadBytes, NotificationPayload } from '../push';
+import { recordActivity } from '../telemetry';
 import { authorizeChannelAdministration, publicAssetUrl, removeExpiredClient, requireMaximumLength, requireWebUrl, RouteDependencies } from './shared';
 
 const channelNamePattern = /^[0-9a-zA-Z]+$/;
@@ -14,6 +15,7 @@ const defaultTtlMinutes = 3 * 24 * 60;
 const maximumTtlMinutes = 28 * 24 * 60;
 
 interface ChannelRow {
+    name: string;
     push_secret: string;
     icon_url: string | null;
 }
@@ -31,7 +33,7 @@ function ttlMinutes(value: unknown): number {
     return typeof value === 'number' && value > 0 && value <= maximumTtlMinutes ? value : defaultTtlMinutes;
 }
 
-export function createChannelRouter({ config, database, sendPush }: RouteDependencies): express.Router {
+export function createChannelRouter({ config, database, sendPush, activity }: RouteDependencies): express.Router {
     const router = express.Router();
 
     router.delete('/', reject(405, 'DELETE not allowed.'));
@@ -240,7 +242,7 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         const tag = nonEmpty(optionalString(body, 'MessageTag'));
 
         const [channel] = await database.query<ChannelRow[]>(
-            'SELECT push_secret, icon_url FROM channel WHERE name = ?', [name]);
+            'SELECT push_secret, icon_url, name FROM channel WHERE name = ?', [name]);
         if (channel === undefined) {
             throw new HttpError(400, 'Channel not existing');
         }
@@ -282,9 +284,9 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
             try {
                 await removeExpiredClient(database, receiver.token, receiver.delivery_details);
             }
-            catch (error) {
+            catch {
                 // Preserve the completed push response, but make failed cleanup visible.
-                console.error('Unable to remove expired push client:', error);
+                console.error('Unable to remove expired push client');
             }
         }));
         if (reachedReceivers.length > 0) {
@@ -297,12 +299,13 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
                     'UPDATE client SET modification_timestamp = CURRENT_TIMESTAMP WHERE ' + endpointConditions,
                     endpointValues);
             }
-            catch (error) {
+            catch {
                 // Notifications were already sent; report them rather than failing the request.
-                console.error('Unable to record client activity:', error);
+                console.error('Unable to record client activity');
             }
         }
 
+        await recordActivity(database, activity, channel.name, title, result.successful, result.errors);
         res.status(200).json({
             Message: 'Push notifications sent.',
             Errors: result.errors,

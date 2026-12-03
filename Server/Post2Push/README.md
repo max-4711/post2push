@@ -122,6 +122,87 @@ secret, not a push or channel-creation secret.
 
 ## API documentation
 
+### Optional administrator dashboard
+
+Management, server-side notification logging, and Prometheus export are **three independent opt-ins**.
+On existing installations (including existing Compose volumes), run
+[`Database/migrate-activity.sql`](../../Database/migrate-activity.sql) against the broker database **before enabling any of them**.
+It only creates tables and can be re-run. New Compose databases get these tables from `init.sql`.
+There is no historical backfill. The existing broker routes and their authentication do not change.
+
+| Runtime setting | What it enables |
+| --- | --- |
+| `MANAGEMENT_ENABLED=true` | Native OIDC login, dashboard and management API under `/<BASE_ROUTE>/manage/`, and minute-level activity counts. Requires all four `OIDC_*` settings below. |
+| `NOTIFICATION_LOG_ENABLED=true` | One database row per completed channel push: completion time, channel, **title**, accepted count and error count. Does not expose a UI by itself. |
+| `METRICS_BEARER_TOKEN` | Setting a random bearer token (generate with `openssl rand -hex 32`) enables cumulative counters and `/<BASE_ROUTE>/metrics`. No OIDC session or log access is granted by this token. |
+
+Both boolean flags default to `false`; the exporter is absent when its token is unset. Restart the broker after changing settings.
+With management disabled its routes, including login and dashboard assets, return 404. Serve only `public/` as static files;
+never expose the deployment directory as a static site.
+
+**Authelia setup.** Register Post2Push as a confidential OIDC client in Authelia, with authorization code flow,
+`client_secret_basic` token endpoint authentication, S256 PKCE, scopes `openid` and `groups`, and the exact callback
+`https://<APP_URL>/manage/callback` (`APP_URL` already contains `BASE_ROUTE`). Configure:
+
+```ini
+OIDC_ISSUER=https://auth.example.com
+OIDC_CLIENT_ID=post2push
+OIDC_CLIENT_SECRET=<client secret, not the hash stored in Authelia>
+OIDC_ADMIN_GROUP=post2push-admins
+```
+
+Grant that group only to intended administrators; an SSO login by itself is **not** sufficient. Consider requiring MFA on
+the Authelia client. Groups are read from the validated ID token or from subject-checked UserInfo when absent from the token
+([Authelia claims documentation](https://www.authelia.com/integration/openid-connect/openid-connect-1.0-claims/)).
+Use HTTPS, including behind a reverse proxy. Post2Push does not trust identity headers and keeps no user accounts.
+Sessions are process-local, expire after one hour, and are lost on restart. Use a single process or sticky sessions for login
+and subsequent requests. Group changes take effect on the next login, not retroactively in an existing session.
+Signing out invalidates the local session, not the Authelia SSO session. The API uses the same secure HttpOnly cookie as the
+dashboard and requires a matching `Origin` on writes.
+
+**Dashboard.** Select the last hour, 24 hours, or seven days. The push count is one per completed, authorized channel push
+(including zero subscribers); accepted and error counts are per intended recipient. The acceptance percentage is
+`accepted / (accepted + errors)` and is undefined when there were no attempts. These are provider outcomes, **not device
+delivery receipts**. Rejected API calls and subscription confirmation messages are not channel pushes. Counts are aggregated
+at minute resolution, even when title logging is off. Recording is best effort: a telemetry write failure is reported in
+the server log, not as a failed push that a sender might retry.
+
+Channel administrators may edit the icon or replace/clear the subscription secret without reading old secrets, remove an
+individual membership, or delete a channel and all its memberships. The dashboard protects `TestChannel` from deletion.
+Removing a membership leaves the client and other channels intact and **does not ban re-subscription**. Replacing a
+subscription secret affects future subscriptions, not existing ones. Clearing it opens the channel to new subscribers.
+
+**Privacy and retention.** When logging is on, the dashboard pages through titles for the selected window. No message
+body, URL field, tag, client identifier, delivery endpoint or credential field is copied to this log. Titles themselves
+may contain sensitive information: warn senders before enabling logging. Disabling logging stops new rows and hides the
+log; it does not immediately erase old rows. The existing authenticated `DELETE /<BASE_ROUTE>/` cron job prunes title
+logs and minute counts older than seven days **even after disabling the features**. Schedule and monitor this job:
+physical deletion occurs on its next successful run, not exactly at the seven-day mark. Set separate retention for
+database backups. This server log is independent of the receiver's device-local 24-hour history.
+
+**Prometheus / Grafana.** Use HTTPS and a dedicated scrape credential stored outside the repository. Example Prometheus job:
+
+```yaml
+scrape_configs:
+  - job_name: post2push
+    scheme: https
+    metrics_path: /post2push/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/secrets/post2push-token
+    static_configs:
+      - targets: ['push.example.com']
+```
+
+`increase(post2push_pushes_total[1h])` shows estimated broker push volume over one hour;
+`rate(post2push_channel_deliveries_failed_total[5m])` shows the error rate per second by channel.
+`post2push_deliveries_accepted_total` and `post2push_deliveries_failed_total` count recipient outcomes, not pushes.
+All three counters have global and `post2push_channel_*` variants. Scrape **one target per broker database**: counters
+are shared across processes and persist across restarts. They contain channel names, not titles. Counter rows persist
+after channel deletion to avoid false resets; avoid unbounded channel-name churn and restrict access to Grafana as well.
+
+### Generated reference
+
 The API reference is generated during `npm run build` from the `@openapi`
 annotations next to the route handlers (`routes/*.ts`) and validated against the
 OpenAPI 3.1 schema; an invalid document fails the build. The output is published

@@ -2,6 +2,7 @@ import type AppConfig = require('../config/app.config');
 import type { Database } from '../database';
 import type { WriteResult } from '../database';
 import type { PushSender } from '../push';
+import type { ActivityOptions } from '../telemetry';
 import { HttpError } from '../http/errors';
 import { JsonObject, optionalString } from '../http/validation';
 import { secretsEqual } from '../helpers/tokens';
@@ -9,6 +10,22 @@ import { secretsEqual } from '../helpers/tokens';
 /**
  * @openapi
  * components:
+ *   securitySchemes:
+ *     adminSession:
+ *       type: apiKey
+ *       in: cookie
+ *       name: __Secure-p2p-admin-session
+ *       description: Administrator session established by OIDC login. Mutations also require the configured same-origin Origin header.
+ *   parameters:
+ *     AdminChannel:
+ *       name: name
+ *       in: path
+ *       required: true
+ *       schema: { type: string }
+ *     AdminWindow:
+ *       name: window
+ *       in: query
+ *       schema: { type: string, enum: [1h, 24h, 7d], default: 24h }
  *   schemas:
  *     Error:
  *       type: object
@@ -103,6 +120,7 @@ import { secretsEqual } from '../helpers/tokens';
 export type RouteConfig = Pick<AppConfig, 'channelcreationsecret' | 'applicationUrl' | 'baseRoute' | 'pushServiceHosts'>;
 
 export interface RouteDependencies {
+    activity?: ActivityOptions;
     config: RouteConfig;
     database: Database;
     sendPush: PushSender;

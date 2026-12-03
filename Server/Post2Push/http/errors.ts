@@ -47,7 +47,8 @@ export const errorHandler: ErrorRequestHandler = (error: unknown, _req, res, nex
         return;
     }
     if (error instanceof DatabaseError) {
-        console.error('Database error:', error.cause);
+        // Driver errors can include the expanded query (including credentials and titles).
+        console.error('Database error:', { errno: error.errno, connectionFailed: error.connectionFailed });
         const message = error.connectionFailed
             ? 'Unable to establish a connection to the database!'
             : 'Unknown database error';

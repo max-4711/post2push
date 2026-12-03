@@ -45,6 +45,15 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 
 ## Backend conventions
 
+- Management routes and assets are mounted outside the public directory and
+  before public CORS middleware. All management operations except OIDC login
+  and callback require the same administrator guard. Do not select or expose
+  existing tokens or secrets when adding management projections.
+- Count channel pushes after dispatch settles. Keep aggregate counts, title-only
+  history, and cumulative exporter counters independently gated; never pass
+  a whole payload or receiver record into telemetry. A failed telemetry write
+  must not invite a sender to retry an already-dispatched push.
+
 - Strict TypeScript (`tsconfig.json`): no `any`, no non-null assertions to
   silence diagnostics; request bodies are `unknown` until validated with the
   helpers in `http/validation.ts`.

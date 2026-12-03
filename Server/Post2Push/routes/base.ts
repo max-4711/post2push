@@ -5,6 +5,7 @@ import express = require('express');
 import type { WriteResult } from '../database';
 import { asyncHandler, reject } from '../http/errors';
 import { bodyOf } from '../http/validation';
+import { purgeActivity } from '../telemetry';
 import { authorizeChannelAdministration, RouteDependencies } from './shared';
 
 export function createBaseRouter({ config, database }: RouteDependencies): express.Router {
@@ -48,6 +49,8 @@ export function createBaseRouter({ config, database }: RouteDependencies): expre
      *       * Channels without a push for at least 365 days (and their subscriptions), except the
      *         `TestChannel`. A channel that was never pushed to counts as unused since its creation.
      *       * Clients without subscriptions whose last activity is more than one day ago.
+     *       * Optional activity minute counts and individual push logs older than seven days.
+     *         Cumulative Prometheus counters are retained.
      *     requestBody:
      *       required: true
      *       content:
@@ -79,7 +82,7 @@ export function createBaseRouter({ config, database }: RouteDependencies): expre
         const clients = await database.query<WriteResult>(
             'DELETE FROM client WHERE NOT EXISTS (SELECT token FROM subscription WHERE subscription.client_token = client.token) AND client.modification_timestamp < (NOW() - INTERVAL 1 DAY)');
 
-        const total = subscriptions.affectedRows + channels.affectedRows + clients.affectedRows;
+        const total = subscriptions.affectedRows + channels.affectedRows + clients.affectedRows + await purgeActivity(database);
         res.status(200).json({ Message: total + ' database rows purged.' });
     }));
 

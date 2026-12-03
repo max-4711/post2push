@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Broker management · Post2Push</title>
+  <style>
+    :root { color-scheme: light dark; font: 1rem/1.5 system-ui, sans-serif }
+    body { max-width: 62rem; margin: auto; padding: 1rem }
+    h1,h2,h3 { line-height: 1.2 } section { border-top: 1px solid GrayText; margin-top: 1.5rem }
+    button,input,select { font: inherit; margin: .2rem; max-width: 95% }
+    label { display: block } li { overflow-wrap: anywhere; margin: .4rem 0 }
+    #status { min-height: 1.5em } meter { width: min(100%, 20rem) }
+  </style>
+  <script defer src="ui.js"></script>
+</head>
+<body>
+  <h1>Post2Push management</h1>
+  <p id="status" role="status" aria-live="polite"></p>
+  <main id="dashboard">
+    <button id="logout">Sign out</button>
+    <section>
+      <h2>Activity</h2>
+      <label>Time window <select id="window"><option value="1h">Last hour</option><option value="24h" selected>Last 24 hours</option><option value="7d">Last 7 days</option></select></label>
+      <button id="refresh">Refresh activity</button>
+      <p id="summary"></p><meter id="acceptance" min="0" max="1" hidden aria-label="Provider acceptance rate"></meter>
+      <p>One channel push can have zero or many recipients. Provider acceptance does not confirm delivery to a device.</p>
+      <h3>Notification log</h3>
+      <p id="log-state"></p><ol id="logs"></ol><button id="more-logs" hidden>Older notifications</button>
+    </section>
+    <section>
+      <h2>Channels</h2>
+      <label>Channel <select id="channels"></select></label><button id="more-channels" hidden>Load more channels</button>
+      <div id="editor" hidden>
+        <form id="edit-icon"><label>Channel icon URL <input id="icon" type="url" maxlength="200" placeholder="https://..."></label><button>Save icon</button> (blank clears it)</form>
+        <form id="edit-secret"><label>New subscription secret <input id="secret" type="password" maxlength="40" autocomplete="new-password" required></label><button>Replace secret</button></form>
+        <button id="clear-secret">Allow subscription without a secret</button>
+        <h3>Memberships</h3><p>Removing a membership is not a ban. The client can subscribe again if it meets the channel's subscription requirements.</p>
+        <ul id="members"></ul><button id="more-members" hidden>Load more memberships</button>
+        <p><button id="delete-channel">Delete channel and its memberships</button></p>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

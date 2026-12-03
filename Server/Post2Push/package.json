@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node app",
-    "build": "tsc --outDir dist --sourceMap false && tsc -p browser/tsconfig.json && tsc -p browser/tsconfig.worker.json && node scripts/browser.mjs && node scripts/openapi.mjs",
+    "build": "tsc --outDir dist --sourceMap false && tsc -p browser/tsconfig.json && tsc -p browser/tsconfig.worker.json && tsc -p management/tsconfig.json && node scripts/browser.mjs && node scripts/openapi.mjs",
     "test": "node --test scripts/*.test.mjs test/*.test.mjs",
     "package": "node scripts/package.mjs"
   },
@@ -19,6 +19,7 @@
   "dependencies": {
     "express": "^4.16.4",
     "mysql": "^2.16.0",
+    "openid-client": "^6.9.1",
     "web-push": "^3.3.3"
   },
   "devDependencies": {
