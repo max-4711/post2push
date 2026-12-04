@@ -62,12 +62,11 @@ test('payload normalization rejects invalid data and unsafe URLs while retaining
     assert.equal(api.target(value), 'https://example.org/details');
 });
 
-test('subscription links support legacy queries, encoded secrets, fragment precedence and validated logos', () => {
+test('subscription links support legacy queries, encoded secrets and fragment precedence, ignoring author-supplied logos', () => {
     const api = shared();
     assert.deepEqual(plain(api.subscriptionLink('?channel=News&secret=a%26b%3D%23&icon=https%3A%2F%2Fexample.org%2Flogo', '')),
-        { name: 'News', secret: 'a&b=#', icon: 'https://example.org/logo' });
+        { name: 'News', secret: 'a&b=#' });
     assert.equal(api.subscriptionLink('?channel=Old', '#channel=New&secret=private').name, 'New');
-    assert.equal(api.subscriptionLink('?channel=News&icon=javascript%3Aalert(1)', '').icon, undefined);
     assert.equal(api.subscriptionLink('', ''), undefined);
     assert.throws(() => api.subscriptionLink('?channel=bad-name', ''), /channelInvalid/);
     assert.equal(api.language(['fr-FR', 'de-DE', 'en']), 'de');
@@ -200,12 +199,13 @@ async function until(condition) {
 }
 
 function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], permission = 'granted',
-    tokens, channels, request, existingSubscription = true, expired = false } = {}) {
+    tokens, channels, request, icons = {}, existingSubscription = true, expired = false } = {}) {
     const dom = new JSDOM(readFileSync(new URL(`../dist/public/${path}`, import.meta.url), 'utf8'), {
         url: `https://push.example.com/notifications/public/${path}${params}`, runScripts: 'outside-only', pretendToBeVisual: true
     });
     const { window } = dom;
     const calls = [];
+    const iconRequests = [];
     let permissionRequests = 0;
     let subscribeRequests = 0;
     let subscriptionReads = 0;
@@ -232,6 +232,12 @@ function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], 
     } };
     Object.defineProperty(window.navigator, 'serviceWorker', { value: { register: async () => registered, ready: Promise.resolve(registered), addEventListener: () => {} } });
     window.fetch = async (url, options) => {
+        const channel = options.method === 'GET' && /\/channels\/([^/]+)$/.exec(url);
+        if (channel) {
+            const name = decodeURIComponent(channel[1]);
+            iconRequests.push(name);
+            return name in icons ? json({ Name: name, IconUrl: icons[name] }) : json({ Error: 'Channel not existing' }, 404);
+        }
         calls.push({ url, method: options.method, body: JSON.parse(options.body) });
         if (request) return request(url, options, calls);
         return json(url.endsWith('/subscriptions') ? { SubscriptionToken: `sub-${calls.length}` } :
@@ -256,15 +262,17 @@ function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], 
     const submit = id => window.document.getElementById(id).dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
     const value = (id, value) => { window.document.getElementById(id).value = value; };
     const settled = () => until(() => !window.document.querySelector('button[data-operation]:disabled'));
-    return { window, calls, submit, value, settled, historySettled: () => until(() => pendingHistory === 0),
+    return { window, calls, iconRequests, submit, value, settled, historySettled: () => until(() => pendingHistory === 0),
         counts: () => ({ permissionRequests, subscribeRequests, subscriptionReads }), unsubscriptions: () => unsubscriptions };
 }
 
-test('invitation displays name/logo, strips credentials, uses browser language and makes no push/API calls until clicked', async t => {
-    const app = browser(t, { params: '#channel=News&secret=a%26b&icon=https%3A%2F%2Fexample.org%2Flogo', languages: ['fr', 'de-DE'] });
+test('invitation displays name and configured channel logo, strips credentials, uses browser language and makes no push/API calls until clicked', async t => {
+    const app = browser(t, { params: '#channel=News&secret=a%26b&icon=https%3A%2F%2Fevil.example%2Flogo', languages: ['fr', 'de-DE'],
+        icons: { News: 'https://example.org/channel-logo' } });
     assert.equal(app.window.document.documentElement.lang, 'de');
     assert.equal(app.window.document.querySelector('#invite-channel strong').textContent, 'News');
-    assert.equal(app.window.document.querySelector('#invite-channel img').src, 'https://example.org/logo');
+    await until(() => app.window.document.querySelector('#invite-channel img').src === 'https://example.org/channel-logo');
+    assert.deepEqual(app.iconRequests, ['News']);
     assert.equal(app.window.document.getElementById('manual-fields').hidden, true);
     assert.equal(app.window.location.hash, '');
     assert.equal(app.calls.length, 0);
@@ -272,7 +280,7 @@ test('invitation displays name/logo, strips credentials, uses browser language a
     app.submit('subscribe-form');
     await app.settled();
     assert.equal(app.calls[1].body.ChannelSubscriptionSecret, 'a&b');
-    assert.deepEqual(JSON.parse(app.window.localStorage.getItem('Post2PushChannels')), [{ name: 'News', secret: 'a&b', icon: 'https://example.org/logo' }]);
+    assert.deepEqual(JSON.parse(app.window.localStorage.getItem('Post2PushChannels')), [{ name: 'News', secret: 'a&b' }]);
     assert.match(app.window.document.getElementById('feedback').textContent, /Abonniert/);
 });
 
@@ -345,6 +353,41 @@ test('successful API operations report local token-storage failure instead of cl
     await assert.rejects(broker.updateClient({}), error => error instanceof api.StorageError && error.message === 'Storage denied');
 });
 
+test('unsubscribing cancels the server subscription before forgetting the channel; legacy logos are replaced by configured ones', async t => {
+    const channels = [{ name: 'News', secret: 'one', icon: 'https://evil.example/legacy' }, { name: 'Alerts', secret: 'two' }];
+    let deleteStatus = 200;
+    const app = browser(t, { tokens: ['client', 'sub-news', 'sub-alerts'], channels, icons: { News: 'https://example.org/news' },
+        request: () => deleteStatus === 200 ? json({ Message: 'Deleted', SubscriptionToken: 'sub-news' }) : json({ Error: 'Failed' }, deleteStatus) });
+    const logos = () => [...app.window.document.querySelectorAll('#channel-list img')].map(image => image.getAttribute('src'));
+    await until(() => logos()[0] === 'https://example.org/news');
+    assert.equal(logos()[1], './icon_128.png');
+    const saved = () => JSON.parse(app.window.localStorage.getItem('Post2PushChannels')).map(channel => channel.name);
+    const unsubscribe = async name => {
+        [...app.window.document.querySelectorAll('#channel-list li')].find(row => row.textContent.includes(name))
+            .querySelector('button.quiet').click();
+        await app.settled();
+    };
+
+    deleteStatus = 500;
+    await unsubscribe('News');
+    assert.deepEqual(saved(), ['News', 'Alerts'], 'a failed cancellation keeps the channel');
+    assert.equal(app.window.document.getElementById('feedback').dataset.kind, 'error');
+
+    deleteStatus = 200;
+    await unsubscribe('News');
+    assert.deepEqual(app.calls.at(-1), { url: 'https://push.example.com/notifications/subscriptions', method: 'DELETE',
+        body: { ChannelName: 'News', ClientToken: 'client' } });
+    assert.deepEqual(saved(), ['Alerts']);
+    assert.deepEqual(JSON.parse(app.window.localStorage.getItem('Post2PushTokens')), ['client', 'sub-alerts']);
+
+    deleteStatus = 410;
+    await unsubscribe('Alerts');
+    assert.deepEqual(saved(), [], 'an already cancelled subscription is forgotten');
+    assert.deepEqual(JSON.parse(app.window.localStorage.getItem('Post2PushTokens')), ['client', 'sub-alerts']);
+    assert.equal(app.window.document.getElementById('feedback').dataset.kind, 'success');
+    assert.equal(app.iconRequests.filter(name => name === 'News').length, 1, 'logos are cached per page');
+});
+
 test('receiver renders notification content as text, safe links, individual removal and clear-all', async t => {
     const app = browser(t);
     const api = app.window.Post2Push;
@@ -376,14 +419,12 @@ test('link builder round-trips private parameters without submitting or requesti
     const app = browser(t);
     app.value('channel', 'News');
     app.value('secret', 'a&b=#');
-    app.value('icon', 'https://example.org/logo');
     app.window.document.getElementById('make-link').click();
     await app.settled();
     const link = new URL(app.window.document.getElementById('subscription-link').value);
     assert.equal(link.search, '');
-    assert.deepEqual(plain(app.window.Post2Push.subscriptionLink(link.search, link.hash)), {
-        name: 'News', secret: 'a&b=#', icon: 'https://example.org/logo'
-    });
+    assert.equal(new URLSearchParams(link.hash.slice(1)).has('icon'), false);
+    assert.deepEqual(plain(app.window.Post2Push.subscriptionLink(link.search, link.hash)), { name: 'News', secret: 'a&b=#' });
 
     test('a failed refresh after history deletion is not overwritten with success feedback', async t => {
         const app = browser(t);

@@ -29,8 +29,65 @@ function confirmation(config: RouteConfig, body: string): NotificationPayload {
 export function createSubscriptionRouter({ config, database, sendPush }: RouteDependencies): express.Router {
     const router = express.Router();
 
-    router.delete('/', reject(405, 'DELETE not allowed.'));
     router.get('/', reject(405, 'GET not allowed.'));
+
+    /**
+     * @openapi
+     * /subscriptions:
+     *   delete:
+     *     tags: [Subscriptions]
+     *     summary: Delete the subscription of a client to a channel
+     *     description: |
+     *       Alternative to `DELETE /subscriptions/{token}` for clients that know their client token but not the
+     *       subscription token. Returns the deleted subscription token so clients can discard it.
+     *     requestBody:
+     *       required: true
+     *       content:
+     *         application/json:
+     *           schema:
+     *             type: object
+     *             required: [ChannelName, ClientToken]
+     *             properties:
+     *               ChannelName:
+     *                 type: string
+     *               ClientToken:
+     *                 type: string
+     *     responses:
+     *       '200':
+     *         description: Subscription deleted.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/SubscriptionToken'
+     *       '400':
+     *         $ref: '#/components/responses/BadRequest'
+     *       '406':
+     *         $ref: '#/components/responses/NotAcceptable'
+     *       '410':
+     *         description: The client is not (anymore) subscribed to the channel.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
+    router.delete('/', asyncHandler(async (req, res) => {
+        requireJsonContent(req);
+        const body = bodyOf(req);
+        const channelName = requiredString(body, 'ChannelName', 400, 'Missing ChannelName');
+        const clientToken = requiredString(body, 'ClientToken', 400, 'Missing ClientToken');
+
+        const [subscription] = await database.query<{ token: string }[]>(
+            'SELECT token FROM subscription WHERE channel_name = ? AND client_token = ?', [channelName, clientToken]);
+        const missing = new HttpError(410, 'Unable to delete subscription, because it does not exist (anymore)');
+        if (subscription === undefined) throw missing;
+        const result = await database.query<WriteResult>('DELETE FROM subscription WHERE token = ?', [subscription.token]);
+        if (result.affectedRows === 0) throw missing;
+        res.status(200).json({ Message: 'Subscription successfully deleted.', SubscriptionToken: subscription.token });
+    }));
 
     /**
      * @openapi
