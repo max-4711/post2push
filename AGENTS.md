@@ -67,7 +67,8 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 - Database column lengths (`Database/init.sql`) bound token and input lengths.
   `init.sql` must stay idempotent and non-destructive (`CREATE TABLE IF NOT
   EXISTS`, `INSERT IGNORE`); schema changes for existing installations need a
-  separate migration script.
+  separate migration script named `Database/NNNN-migrate-<topic>.sql`, numbered
+  with the next four-digit sequence number (scripts are applied in order).
 - Activity timestamps drive the purge endpoint (`DELETE /`), so writes must keep
   them current: `channel.last_push_timestamp` is set on every authorized push;
   `client.modification_timestamp` means *last activity* and is set explicitly on
