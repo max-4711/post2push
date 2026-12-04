@@ -104,6 +104,11 @@ OS notification. The inbox provides the same links when a platform opens the app
 instead of honoring an OS notification action. Clearing history does not dismiss
 OS notifications or cancel subscriptions.
 
+An open inbox refreshes as soon as the service worker saves a received push,
+using service-worker messages and, where supported, BroadcastChannel. Action
+links appear with the notification without a manual refresh. Returning focus
+to the app also refreshes history; browser suspension can delay live updates.
+
 After a successful subscription, the receiver saves the channel name and
 subscription secret locally. Channel logos are not stored: the receiver shows the
 icon configured for the channel (`GET /channels/{name}`), or the Post2Push logo
@@ -158,7 +163,15 @@ is ignored: invitations show the logo configured for the channel. Only http(s)
 logo/action URLs without embedded credentials are used.
 
 Opening an invitation shows the channel name/logo and a Subscribe button; it
-never subscribes automatically. On success the full receiver is shown. The same
+never subscribes automatically. With a saved client token, a read-only server
+check recognizes existing membership (including legacy registrations), shows
+**Re-subscribe**, and opens the full receiver. This does not prove delivery is
+working: re-subscribing updates delivery details and requests a confirmation.
+Status-check failures are shown without blocking the Subscribe button.
+**Open inbox** also reveals history without subscribing. Home Screen/standalone
+launches always show the full receiver, retaining any invitation for subscription;
+the manifest's start URL is the clean receiver URL without channel credentials.
+On success the full receiver is shown. The same
 parameters are supported on `index.html`. Legacy
 `subscribe.html?channel=News&secret=...` links still work, but **prefer the
 fragment (`#`) format**: fragments are not sent in HTTP requests/server logs.
@@ -167,6 +180,15 @@ invitation parameters are removed from the visible URL after loading, but this
 does not erase copies in browser history, messages, or earlier server logs.
 Share these links only with intended subscribers: they contain the subscription
 secret, not a push or channel-creation secret.
+
+The helper sends the detected browser name and version as the optional `Name`
+field on client registration and update (maximum 50 characters, no user override).
+Unknown browsers omit it; privacy-reduced user agents may report a reduced version.
+The API already accepts this optional field. Notification permission is requested
+directly from a Subscribe/Re-subscribe button action, before asynchronous work;
+delivery details are then obtained and registered/updated. Page loading registers
+the service worker, fetches channel logos, and, for invitations with a saved
+client token, checks membership via `GET /clients/{token}/subscriptions/{channel}`.
 
 ## API documentation
 

@@ -6,6 +6,18 @@ namespace Post2PushWorker {
     importScripts('shared.js');
 
     async function broadcast(type: string): Promise<void> {
+        if (typeof BroadcastChannel === 'function') {
+            try {
+                const channel = new BroadcastChannel('Post2PushHistory');
+                try {
+                    channel.postMessage({ type });
+                } finally {
+                    channel.close();
+                }
+            } catch (error) {
+                console.error('Unable to broadcast notification history:', error);
+            }
+        }
         for (const client of await worker.clients.matchAll({ type: 'window', includeUncontrolled: true })) {
             client.postMessage({ type });
         }
@@ -21,8 +33,7 @@ namespace Post2PushWorker {
             const receivedAt = Date.now();
             const entry: Post2Push.HistoryEntry = { ...notification, receivedAt, id: crypto.randomUUID() };
             const persist = Post2Push.history('add', entry, receivedAt)
-                .then(() => broadcast('history-updated'))
-                .catch(async (error: unknown) => {
+                .then(() => broadcast('history-updated'), async (error: unknown) => {
                     console.error('Unable to save notification history:', error);
                     await broadcast('history-error');
                 });

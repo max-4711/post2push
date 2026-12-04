@@ -215,6 +215,46 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
 
     /**
      * @openapi
+     * /clients/{token}/subscriptions/{channel}:
+     *   get:
+     *     tags: [Clients]
+     *     summary: Check whether a client is subscribed to a channel
+     *     description: Requires the client token. Does not register a client, request permission, send a push, or refresh activity. Unknown clients or channels return false. Membership does not imply working delivery.
+     *     parameters:
+     *       - name: token
+     *         in: path
+     *         required: true
+     *         schema:
+     *           type: string
+     *       - name: channel
+     *         in: path
+     *         required: true
+     *         schema:
+     *           type: string
+     *     responses:
+     *       '200':
+     *         description: Whether the membership exists.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               required: [Subscribed]
+     *               properties:
+     *                 Subscribed:
+     *                   type: boolean
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
+    router.get('/:token/subscriptions/:channel', asyncHandler(async (req, res) => {
+        const token = routeParameter(req, 'token');
+        const channel = routeParameter(req, 'channel');
+        const [subscription] = await database.query<{ token: string }[]>(
+            'SELECT token FROM subscription WHERE channel_name = ? AND client_token = ?', [channel, token]);
+        res.status(200).json({ Subscribed: subscription !== undefined });
+    }));
+
+    /**
+     * @openapi
      * /clients/{token}:
      *   put:
      *     tags: [Clients]

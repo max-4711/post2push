@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
+import { BroadcastChannel } from 'node:worker_threads';
 import { IDBFactory } from 'fake-indexeddb';
 import { JSDOM } from 'jsdom';
 import { configurePublicFile } from '../scripts/package.mjs';
@@ -74,6 +75,34 @@ test('subscription links support legacy queries, encoded secrets and fragment pr
     assert.equal(api.language(['fr']), 'en');
 });
 
+test('browser display names distinguish Chromium variants and iOS browsers and omit unknown agents', () => {
+    const api = shared();
+    for (const [agent, expected] of [
+        ['Chrome/130.0.0.0 Safari/537.36 Edg/130.0.2849.80', 'Edge 130.0.2849.80'],
+        ['Chrome/130.0.0.0 Safari/537.36 OPR/115.0.0.0', 'Opera 115.0.0.0'],
+        ['Chrome/130.0.0.0 SamsungBrowser/27.0', 'Samsung Internet 27.0'],
+        ['Version/18.1 Mobile/15E148 Safari/604.1', 'Safari 18.1'],
+        ['CriOS/130.0.6723.90 Mobile/15E148 Safari/604.1', 'Chrome 130.0.6723.90'],
+        ['FxiOS/132.0 Mobile/15E148 Safari/605.1.15', 'Firefox 132.0'],
+        ['Firefox/132.0', 'Firefox 132.0'],
+        ['unknown', undefined]
+    ]) assert.equal(api.browserName(agent), expected);
+});
+
+test('broker sends optional names for registration, update and recovery', async () => {
+    const api = shared();
+    for (const tokens of [[], ['existing']]) {
+        const bodies = [];
+        const broker = new api.Broker(async (_url, options) => {
+            bodies.push(JSON.parse(options.body));
+            return options.method === 'PUT' ? json({ Error: 'Missing' }, 404) : json({ ClientToken: 'new' }, 201);
+        }, () => tokens, () => {});
+        await broker.updateClient({ endpoint: 'current' }, 'Firefox 132.0');
+        assert(bodies.length > 0);
+        assert(bodies.every(body => body.Name === 'Firefox 132.0'));
+    }
+});
+
 test('legacy cookies retain client-first token ordering; malformed tokens are not silently overwritten', () => {
     const api = shared();
     assert.deepEqual(plain(api.cookieTokens('other=x; SubscriptionsCookie=["client","sub1","sub2"]')), ['client', 'sub1', 'sub2']);
@@ -129,7 +158,7 @@ test('broker recovers only missing/conflicting clients and does not discard toke
         .subscribe({ name: 'News', secret: '' }, 'old'), /Invalid subscription token/);
 });
 
-function serviceWorker() {
+function serviceWorker({ indexedDB = new IDBFactory(), windowClients, broadcastChannel } = {}) {
     const listeners = new Map();
     const notifications = [];
     const opened = [];
@@ -138,9 +167,9 @@ function serviceWorker() {
     const self = {
         addEventListener: (name, callback) => listeners.set(name, callback),
         skipWaiting: async () => {}, registration: { showNotification: async (...args) => notifications.push(args) },
-        clients: { claim: async () => {}, matchAll: async () => windows, openWindow: async url => { opened.push(url); } }
+        clients: { claim: async () => {}, matchAll: async () => windowClients ?? windows, openWindow: async url => { opened.push(url); } }
     };
-    const context = vm.createContext({ self, indexedDB: new IDBFactory(), console, URL, URLSearchParams, AbortSignal, atob,
+    const context = vm.createContext({ self, indexedDB, BroadcastChannel: broadcastChannel, console, URL, URLSearchParams, AbortSignal, atob,
         Uint8Array, importScripts: () => {}, crypto: { randomUUID: () => 'notification-id' } });
     vm.runInContext(script('shared.js'), context);
     vm.runInContext(script('worker.js'), context);
@@ -164,6 +193,16 @@ test('worker persists received notifications, broadcasts changes and shows the o
     assert.equal(worker.notifications[0][1].tag, 'channel');
     assert.equal(worker.notifications[0][1].icon, 'https://example.org/icon');
     assert.equal(worker.messages[0].type, 'history-updated');
+});
+
+test('worker still notifies open windows when BroadcastChannel fails', async () => {
+    const worker = serviceWorker({ broadcastChannel: class {
+        constructor() { throw new Error('Broadcast unavailable'); }
+    } });
+    await worker.dispatch('push', { data: { json: () => payload } });
+    assert.equal((await worker.api.history('list')).length, 1);
+    assert.equal(worker.messages[0].type, 'history-updated');
+    assert.equal(worker.notifications.length, 1);
 });
 
 test('worker still displays notifications on storage failure and reports it; malformed payload rejects the event', async () => {
@@ -199,7 +238,9 @@ async function until(condition) {
 }
 
 function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], permission = 'granted',
-    tokens, channels, request, icons = {}, existingSubscription = true, expired = false } = {}) {
+    tokens, channels, request, icons = {}, existingSubscription = true, expired = false, standalone = false,
+    userAgent = 'Mozilla/5.0 Firefox/132.0', subscribed = false, permissionResult = permission,
+    indexedDB = new IDBFactory(), broadcastChannel } = {}) {
     const dom = new JSDOM(readFileSync(new URL(`../dist/public/${path}`, import.meta.url), 'utf8'), {
         url: `https://push.example.com/notifications/public/${path}${params}`, runScripts: 'outside-only', pretendToBeVisual: true
     });
@@ -211,11 +252,14 @@ function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], 
     let subscriptionReads = 0;
     let unsubscriptions = 0;
     Object.defineProperty(window.navigator, 'languages', { value: languages });
+    Object.defineProperty(window.navigator, 'userAgent', { value: userAgent });
+    window.matchMedia = () => ({ matches: standalone });
     Object.defineProperty(window, 'isSecureContext', { value: true });
-    window.indexedDB = new IDBFactory();
+    window.indexedDB = indexedDB;
+    window.BroadcastChannel = broadcastChannel;
     window.AbortSignal = AbortSignal;
     window.PushManager = class {};
-    window.Notification = { permission, requestPermission: async () => { permissionRequests++; return permission; } };
+    window.Notification = { permission, requestPermission: async () => { permissionRequests++; return permissionResult; } };
     const subscription = {
         expirationTime: expired ? Date.now() - 1 : null,
         toJSON: () => ({ endpoint: 'https://push.example.org/current', keys: { p256dh: 'key', auth: 'auth' } }),
@@ -230,7 +274,12 @@ function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], 
             return subscription;
         }
     } };
-    Object.defineProperty(window.navigator, 'serviceWorker', { value: { register: async () => registered, ready: Promise.resolve(registered), addEventListener: () => {} } });
+    let messagesStarted = false;
+    const serviceWorkerContainer = Object.assign(new window.EventTarget(), {
+        register: async () => registered, ready: Promise.resolve(registered),
+        startMessages: () => { messagesStarted = true; }
+    });
+    Object.defineProperty(window.navigator, 'serviceWorker', { value: serviceWorkerContainer });
     window.fetch = async (url, options) => {
         const channel = options.method === 'GET' && /\/channels\/([^/]+)$/.exec(url);
         if (channel) {
@@ -238,8 +287,9 @@ function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], 
             iconRequests.push(name);
             return name in icons ? json({ Name: name, IconUrl: icons[name] }) : json({ Error: 'Channel not existing' }, 404);
         }
-        calls.push({ url, method: options.method, body: JSON.parse(options.body) });
+        calls.push({ url, method: options.method, body: options.body === undefined ? undefined : JSON.parse(options.body) });
         if (request) return request(url, options, calls);
+        if (options.method === 'GET') return json({ Subscribed: subscribed });
         return json(url.endsWith('/subscriptions') ? { SubscriptionToken: `sub-${calls.length}` } :
             options.method === 'PUT' ? { Message: 'Updated' } : { ClientToken: 'client' }, options.method === 'PUT' ? 200 : 201);
     };
@@ -263,10 +313,47 @@ function browser(t, { path = 'subscribe.html', params = '', languages = ['en'], 
     const value = (id, value) => { window.document.getElementById(id).value = value; };
     const settled = () => until(() => !window.document.querySelector('button[data-operation]:disabled'));
     return { window, calls, iconRequests, submit, value, settled, historySettled: () => until(() => pendingHistory === 0),
+        workerMessage: data => {
+            if (messagesStarted) serviceWorkerContainer.dispatchEvent(new window.MessageEvent('message', { data }));
+        },
         counts: () => ({ permissionRequests, subscribeRequests, subscriptionReads }), unsubscriptions: () => unsubscriptions };
 }
 
-test('invitation displays name and configured channel logo, strips credentials, uses browser language and makes no push/API calls until clicked', async t => {
+test('incoming pushes update the open inbox and action links immediately through either update channel', async t => {
+    for (const transport of ['service-worker', 'broadcast']) {
+        const indexedDB = new IDBFactory();
+        const openChannels = [];
+        const broadcastChannel = transport === 'broadcast' ? class extends BroadcastChannel {
+            constructor(name) { super(name); openChannels.push(this); }
+        } : undefined;
+        t.after(() => { for (const channel of openChannels) channel.close(); });
+        const app = browser(t, { indexedDB, broadcastChannel, standalone: true });
+        await app.historySettled();
+        const worker = serviceWorker({ indexedDB, broadcastChannel,
+            windowClients: transport === 'broadcast' ? [] : [{ postMessage: app.workerMessage }] });
+        await worker.dispatch('push', { data: { json: () => payload } });
+        await until(() => app.window.document.querySelectorAll('.notification').length === 1);
+        const links = app.window.document.querySelectorAll('#history .actions a');
+        assert.equal(links.length, 1);
+        assert.equal(links[0].textContent, 'Details');
+        assert.equal(links[0].href, 'https://example.org/details');
+        assert.equal(links[0].rel, 'noopener noreferrer');
+        assert.equal(app.window.document.getElementById('history-count').textContent, '1');
+        assert.equal(app.calls.length, 0);
+    }
+});
+
+test('refocusing the inbox refreshes history if an update message was missed', async t => {
+    const app = browser(t);
+    await app.historySettled();
+    const api = app.window.Post2Push;
+    await api.history('add', { ...api.message(payload), id: 'missed', receivedAt: Date.now() });
+    assert.equal(app.window.document.querySelectorAll('.notification').length, 0);
+    app.window.dispatchEvent(new app.window.Event('focus'));
+    await until(() => app.window.document.querySelectorAll('.notification').length === 1);
+});
+
+test('invitation displays configured logo and language without initiating push registration', async t => {
     const app = browser(t, { params: '#channel=News&secret=a%26b&icon=https%3A%2F%2Fevil.example%2Flogo', languages: ['fr', 'de-DE'],
         icons: { News: 'https://example.org/channel-logo' } });
     assert.equal(app.window.document.documentElement.lang, 'de');
@@ -295,9 +382,109 @@ test('client preserves cookie registration, reuses current push details, remembe
     assert.equal(app.calls[0].method, 'PUT');
     assert.match(app.calls[0].url, /clients\/legacy-client$/);
     assert.equal(app.calls[0].body.DeliveryDetails.endpoint, 'https://push.example.org/current');
+    assert.equal(app.calls[0].body.Name, 'Firefox 132.0');
     assert.deepEqual(JSON.parse(app.window.localStorage.getItem('Post2PushTokens')), ['legacy-client', 'legacy-sub', 'sub-2']);
     assert.deepEqual(app.counts(), { permissionRequests: 0, subscribeRequests: 0, subscriptionReads: 1 });
     assert.equal(app.window.document.getElementById('reconnect').hidden, false);
+});
+
+test('invitation recognizes legacy server membership and still updates delivery details on re-subscribe', async t => {
+    const app = browser(t, { params: '?channel=News&secret=private', tokens: ['legacy-client', 'legacy-sub'], subscribed: true });
+    await until(() => !app.window.document.getElementById('invite-status').hidden);
+    assert.equal(app.calls.length, 1);
+    assert.match(app.calls[0].url, /clients\/legacy-client\/subscriptions\/News$/);
+    assert.equal(app.calls[0].method, 'GET');
+    assert.equal(app.window.document.getElementById('subscribe-button').textContent, 'Re-subscribe');
+    assert.equal(app.window.document.body.dataset.invitation, undefined);
+    assert.deepEqual(app.counts(), { permissionRequests: 0, subscribeRequests: 0, subscriptionReads: 0 });
+    app.submit('subscribe-form');
+    await app.settled();
+    assert.equal(app.calls[1].method, 'PUT');
+    assert.equal(app.calls[1].body.Name, 'Firefox 132.0');
+    assert.equal(app.calls[2].body.ChannelName, 'News');
+});
+
+test('invitation status follows unsubscribe and re-subscribe of a remembered channel', async t => {
+    const app = browser(t, { params: '#channel=News', tokens: ['client', 'sub-news'],
+        channels: [{ name: 'News', secret: '' }], subscribed: true, request: (_url, options) => {
+            if (options.method === 'GET') return json({ Subscribed: true });
+            if (options.method === 'DELETE') return json({ Message: 'Deleted', SubscriptionToken: 'sub-news' });
+            if (options.method === 'PUT') return json({ Message: 'Updated' });
+            return json({ SubscriptionToken: 'sub-new' });
+        } });
+    await until(() => !app.window.document.getElementById('invite-status').hidden);
+    app.window.document.querySelector('#channel-list button.quiet').click();
+    await app.settled();
+    assert.equal(app.window.document.getElementById('invite-status').hidden, true);
+    assert.equal(app.window.document.getElementById('subscribe-button').textContent, 'Subscribe');
+    app.submit('subscribe-form');
+    await app.settled();
+    assert.equal(app.window.document.getElementById('invite-status').hidden, false);
+    assert.equal(app.window.document.getElementById('subscribe-button').textContent, 'Re-subscribe');
+});
+
+test('reconnecting a remembered channel updates the invitation status', async t => {
+    const app = browser(t, { params: '#channel=News', tokens: ['client'], channels: [{ name: 'News', secret: '' }] });
+    await until(() => app.calls.some(call => call.method === 'GET'));
+    app.window.document.getElementById('show-inbox').click();
+    app.window.document.getElementById('reconnect').click();
+    await app.settled();
+    assert.equal(app.window.document.getElementById('invite-status').hidden, false);
+    assert.equal(app.window.document.getElementById('subscribe-button').textContent, 'Re-subscribe');
+});
+
+test('unsubscribed invitations expose the inbox without subscribing, including Home Screen launches', async t => {
+    const app = browser(t, { params: '#channel=News', tokens: ['client'] });
+    await app.historySettled();
+    assert.equal(app.window.document.getElementById('invite-status').hidden, true);
+    assert.equal(app.window.document.body.dataset.invitation, 'true');
+    app.window.document.getElementById('show-inbox').click();
+    assert.equal(app.window.document.body.dataset.invitation, undefined);
+    assert.equal(app.window.document.getElementById('invitation').hidden, false);
+    const installed = browser(t, { params: '#channel=News&secret=private', standalone: true });
+    assert.equal(installed.window.document.body.dataset.invitation, undefined);
+    assert.equal(installed.window.document.getElementById('channel').value, 'News');
+    assert.equal(installed.window.location.hash, '');
+    assert.deepEqual(installed.counts(), { permissionRequests: 0, subscribeRequests: 0, subscriptionReads: 0 });
+});
+
+test('permission is requested synchronously on submit, never on page load', async t => {
+    const app = browser(t, { params: '#channel=News', permission: 'default', permissionResult: 'granted', existingSubscription: false });
+    await app.historySettled();
+    assert.equal(app.counts().permissionRequests, 0);
+    assert.equal(app.calls.length, 0);
+    app.submit('subscribe-form');
+    assert.equal(app.counts().permissionRequests, 1);
+    assert.equal(app.counts().subscriptionReads, 0);
+    await app.settled();
+    assert.equal(app.counts().subscribeRequests, 1);
+    assert.equal(app.calls[0].body.Name, 'Firefox 132.0');
+});
+
+test('invitation status errors are visible and do not prevent troubleshooting re-subscription', async t => {
+    const app = browser(t, { params: '#channel=News', tokens: ['client'], request: (_url, options) =>
+        options.method === 'GET' ? json({ Error: 'Unavailable' }, 500) :
+            json(options.method === 'PUT' ? { Message: 'Updated' } : { SubscriptionToken: 'sub' }) });
+    await until(() => app.window.document.getElementById('feedback').dataset.kind === 'error');
+    assert.match(app.window.document.getElementById('feedback').textContent, /Unavailable/);
+    app.submit('subscribe-form');
+    await app.settled();
+    assert.equal(app.window.document.getElementById('feedback').dataset.kind, 'success');
+});
+
+test('a delayed invitation status check cannot overwrite successful subscription feedback', async t => {
+    let resolveStatus;
+    const status = new Promise(resolve => { resolveStatus = resolve; });
+    const app = browser(t, { params: '#channel=News', tokens: ['client'], request: (_url, options) =>
+        options.method === 'GET' ? status :
+            json(options.method === 'PUT' ? { Message: 'Updated' } : { SubscriptionToken: 'sub' }) });
+    app.submit('subscribe-form');
+    await app.settled();
+    resolveStatus(json({ Subscribed: false }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(app.window.document.getElementById('invite-status').hidden, false);
+    assert.equal(app.window.document.getElementById('subscribe-button').textContent, 'Re-subscribe');
+    assert.match(app.window.document.getElementById('feedback').textContent, /^Subscribed/);
 });
 
 test('re-subscription recovers a purged client, recreates all saved channels and reports partial failures without losing their details', async t => {

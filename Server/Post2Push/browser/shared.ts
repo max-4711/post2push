@@ -141,6 +141,22 @@ namespace Post2Push {
         return 'en';
     }
 
+    export function browserName(userAgent: string): string | undefined {
+        const browsers: readonly [string, RegExp][] = [
+            ['Edge', /(?:Edg|EdgA|EdgiOS)\/([\d.]+)/],
+            ['Opera', /(?:OPR|OPiOS)\/([\d.]+)/],
+            ['Samsung Internet', /SamsungBrowser\/([\d.]+)/],
+            ['Firefox', /(?:Firefox|FxiOS)\/([\d.]+)/],
+            ['Chrome', /(?:Chrome|CriOS)\/([\d.]+)/],
+            ['Safari', /Version\/([\d.]+).*Safari\//]
+        ];
+        for (const [name, pattern] of browsers) {
+            const version = pattern.exec(userAgent)?.[1];
+            if (version) return `${name} ${version}`.slice(0, 50);
+        }
+        return undefined;
+    }
+
     export function parseTokens(raw: string | null): string[] {
         if (!raw || raw === 'undefined' || raw === 'null') return [];
         const value: unknown = JSON.parse(raw);
@@ -189,21 +205,31 @@ namespace Post2Push {
             return value;
         }
 
-        async updateClient(deliveryDetails: unknown): Promise<string> {
+        async updateClient(deliveryDetails: unknown, name?: string): Promise<string> {
             const tokens = this.readTokens();
             const previous = tokens[0];
+            const body = { DeliveryDetails: deliveryDetails, Name: name };
             if (previous) {
                 try {
-                    await this.json(`/clients/${encodeURIComponent(previous)}`, 'PUT', { DeliveryDetails: deliveryDetails });
+                    await this.json(`/clients/${encodeURIComponent(previous)}`, 'PUT', body);
                     return previous;
                 } catch (error) {
                     if (!(error instanceof ApiError) || ![404, 409].includes(error.status)) throw error;
                 }
             }
-            const result = await this.json('/clients/', 'POST', { DeliveryDetails: deliveryDetails });
+            const result = await this.json('/clients/', 'POST', body);
             if (typeof result.ClientToken !== 'string' || !result.ClientToken) throw new Error('Invalid client token response.');
             this.saveTokens(result.ClientToken === previous ? tokens : [result.ClientToken]);
             return result.ClientToken;
+        }
+
+        async isSubscribed(channel: Channel): Promise<boolean> {
+            const token = this.readTokens()[0];
+            if (!token) return false;
+            const result = await this.json(
+                `/clients/${encodeURIComponent(token)}/subscriptions/${encodeURIComponent(channel.name)}`, 'GET', undefined);
+            if (typeof result.Subscribed !== 'boolean') throw new Error('Invalid subscription status response.');
+            return result.Subscribed;
         }
 
         async subscribe(channel: Channel, clientToken: string): Promise<void> {
