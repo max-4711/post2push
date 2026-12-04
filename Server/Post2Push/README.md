@@ -36,13 +36,17 @@ safe to run against an existing installation; it does not migrate existing table
 Fresh installations store tokens and secrets with a binary (case-sensitive) ASCII
 collation and text as `utf8mb4`.
 
+Existing installations are upgraded with the numbered migration scripts in
+`Database/` (`0001-…`, `0002-…`, …). Apply those not yet applied in ascending
+order; fresh installations created from `init.sql` need none of them.
+
 Before deploying disabled-endpoint handling to an existing installation, run
-[`../../Database/migrate-delivery-disabled.sql`](../../Database/migrate-delivery-disabled.sql)
+[`../../Database/0002-migrate-delivery-disabled.sql`](../../Database/0002-migrate-delivery-disabled.sql)
 once against its database. Fresh installations already include this column.
 
 Before deploying endpoint-based client deduplication to an existing installation,
 back up the database and run
-[`../../Database/migrate-client-endpoint.sql`](../../Database/migrate-client-endpoint.sql)
+[`../../Database/0003-migrate-client-endpoint.sql`](../../Database/0003-migrate-client-endpoint.sql)
 once, immediately before deploying the new version: until it runs, new client
 registrations fail. The migration merges clients sharing a push endpoint into the
 most recently active one, moving their channel subscriptions to it.
@@ -163,7 +167,7 @@ secret, not a push or channel-creation secret.
 
 Management, server-side notification logging, and Prometheus export are **three independent opt-ins**.
 On existing installations (including existing Compose volumes), run
-[`Database/migrate-activity.sql`](../../Database/migrate-activity.sql) against the broker database **before enabling any of them**.
+[`Database/0001-migrate-activity.sql`](../../Database/0001-migrate-activity.sql) against the broker database **before enabling any of them**.
 It only creates tables and can be re-run. New Compose databases get these tables from `init.sql`.
 There is no historical backfill. The existing broker routes and their authentication do not change.
 
