@@ -111,3 +111,62 @@ test('dashboard renders titles as text, distinguishes zero attempts, and explici
         assert(!calls.some(([, method]) => method === 'DELETE'));
     } finally { window.close(); }
 });
+
+test('dashboard chart uses aggregate outcomes without title logging and clears stale data on failure', async () => {
+    const asset = name => readFileSync(new URL('../dist/management/' + name, import.meta.url), 'utf8');
+    const dom = new JSDOM(asset('index.html'), { runScripts: 'outside-only', url: 'https://push.example/p2p/manage/' });
+    const { window } = dom;
+    try {
+        let outcomes = { pushes: 2, accepted: 3, errors: 1, logging: false };
+        let fail = false;
+        const calls = [];
+        window.fetch = async url => {
+            calls.push(url);
+            if (url.startsWith('activity?')) {
+                if (fail) throw new window.Error('Cannot load activity.');
+                return Response.json(outcomes);
+            }
+            return Response.json({ rows: [], next: null });
+        };
+        const el = id => window.document.getElementById(id);
+        const settled = () => new Promise(resolve => setImmediate(resolve));
+        window.eval(asset('ui.js'));
+        await settled();
+        assert.equal(el('push-count').textContent, '2');
+        assert.equal(el('accepted-count').textContent, '3');
+        assert.equal(el('error-count').textContent, '1');
+        assert.equal(el('acceptance-rate').textContent, '75.0%');
+        assert.equal(el('accepted-bar').style.width, '75%');
+        assert.equal(el('errors-bar').style.width, '25%');
+        assert.match(el('outcomes').getAttribute('aria-label'), /3 accepted.*1 errors/);
+        assert(!calls.some(url => url.startsWith('notifications')));
+        assert.match(el('channel-state').textContent, /No channels/);
+        for (const [accepted, errors, acceptedWidth, errorWidth, rate] of [
+            [0, 4, '0%', '100%', '0.0%'],
+            [4, 0, '100%', '0%', '100.0%'],
+            [0, 0, '0%', '0%', '—']
+        ]) {
+            outcomes = { pushes: 2, accepted, errors, logging: false };
+            el('refresh').click();
+            await settled();
+            assert.equal(el('accepted-bar').style.width, acceptedWidth);
+            assert.equal(el('errors-bar').style.width, errorWidth);
+            assert.equal(el('acceptance-rate').textContent, rate);
+        }
+        assert.match(el('outcomes').getAttribute('aria-label'), /no delivery attempts/);
+        outcomes = { pushes: 2, accepted: 3, errors: 1, logging: false };
+        el('refresh').click();
+        await settled();
+        fail = true;
+        el('window').value = '7d';
+        el('window').dispatchEvent(new window.Event('change'));
+        await settled();
+        assert.equal(el('push-count').textContent, '—');
+        assert.equal(el('accepted-bar').style.width, '0%');
+        assert.equal(el('errors-bar').style.width, '0%');
+        assert.equal(el('outcomes').getAttribute('aria-label'), 'Activity not loaded');
+        assert.equal(el('status').dataset.state, 'error');
+        assert.equal(el('status').textContent, 'Cannot load activity.');
+        assert.equal(el('dashboard').getAttribute('aria-busy'), 'false');
+    } finally { window.close(); }
+});
