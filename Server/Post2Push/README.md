@@ -242,6 +242,8 @@ Summary cards and a proportional accepted/error bar show provider outcomes for t
 selected window, not a time series. An empty bar and an undefined acceptance rate
 mean there were no delivery attempts. The chart uses aggregate counts even when
 notification title logging is disabled; no external charting scripts are loaded.
+The dashboard header shows the deployed version from the packaged `package.json`. The public API reference
+(`public/api/`) also states this version.
 
 Channel administrators may reveal a channel's push secret and subscription secret on explicit request (**Show
 credentials**; they are not part of the channel list and are hidden again when switching channels), edit the icon or

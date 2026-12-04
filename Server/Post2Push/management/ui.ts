@@ -222,5 +222,15 @@
         main.replaceChildren();
         main.textContent = 'Signed out of Post2Push. Your single sign-on session may still be active.';
     });
-    void run(async () => { await loadChannels(); await activity(); });
+    async function version() {
+        let value = 'unknown';
+        try {
+            const data = await request('version');
+            if (typeof data.version === 'string') value = data.version;
+        } catch {
+            // The version is informational; the dashboard stays usable without it.
+        }
+        element('version').textContent = 'Version ' + value;
+    }
+    void run(async () => { await version(); await loadChannels(); await activity(); });
 })();

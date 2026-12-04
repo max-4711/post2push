@@ -1,4 +1,5 @@
 import express = require('express');
+import fs = require('node:fs');
 import path = require('node:path');
 import type { WriteResult } from '../database';
 import type { createAdminAuth } from '../http/admin-auth';
@@ -20,6 +21,21 @@ function cursor(value: unknown, pattern: RegExp): string | undefined {
     return value;
 }
 
+/** Reads the release version from the deployed package metadata (dist root in packages and containers, project root in development). */
+function deployedVersion(): string | null {
+    for (const file of ['../package.json', '../../package.json']) {
+        try {
+            const metadata: unknown = JSON.parse(fs.readFileSync(path.join(__dirname, file), 'utf8'));
+            if (typeof metadata === 'object' && metadata !== null && 'version' in metadata && typeof metadata.version === 'string') {
+                return metadata.version;
+            }
+        } catch {
+            // Try the next location.
+        }
+    }
+    return null;
+}
+
 const pageSize = 50;
 function page<T>(items: T[], key: (item: T) => string) {
     const rows = items.slice(0, pageSize);
@@ -29,6 +45,7 @@ function page<T>(items: T[], key: (item: T) => string) {
 
 export function createManagementRouter({ database, activity, config }: RouteDependencies, auth: ReturnType<typeof createAdminAuth>): express.Router {
     const router = express.Router();
+    const version = deployedVersion();
     router.use((_req, res, next) => {
         res.set('Cache-Control', 'no-store');
         res.set('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
@@ -98,6 +115,28 @@ export function createManagementRouter({ database, activity, config }: RouteDepe
      *       '200': { description: Dashboard JavaScript. }
      */
     router.get('/ui.js', (_req, res) => res.sendFile(path.join(__dirname, '../management/ui.js')));
+
+    /**
+     * @openapi
+     * /manage/version:
+     *   get:
+     *     tags: [Management]
+     *     security: [{adminSession: []}]
+     *     summary: Show the deployed broker version
+     *     responses:
+     *       '200':
+     *         description: Version from the deployed package metadata; null if it cannot be read.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               required: [version]
+     *               properties:
+     *                 version: { type: [string, 'null'] }
+     */
+    router.get('/version', (_req, res) => {
+        res.json({ version });
+    });
 
     /**
      * @openapi
