@@ -30,12 +30,12 @@ async function start(t, enabled, respond = () => { throw new Error('Unexpected d
 test('management assets, login, APIs and exporter are absent by default', async t => {
     const { request } = await start(t, false);
     for (const path of ['/manage/', '/manage/login', '/manage/ui.js', '/manage/activity', '/manage/notifications',
-        '/manage/channels', '/public/management/index.html', '/metrics']) assert.equal((await request(path)).status, 404, path);
+        '/manage/channels', '/manage/version', '/public/management/index.html', '/metrics']) assert.equal((await request(path)).status, 404, path);
 });
 
 test('management session guards assets, reads and writes without wildcard CORS or caching', async t => {
     const { request, calls } = await start(t, true);
-    for (const [path, method] of [['/', 'GET'], ['/ui.js', 'GET'], ['/activity', 'GET'], ['/notifications', 'GET'],
+    for (const [path, method] of [['/', 'GET'], ['/ui.js', 'GET'], ['/version', 'GET'], ['/activity', 'GET'], ['/notifications', 'GET'],
         ['/channels', 'GET'], ['/channels/news', 'PATCH'], ['/channels/news', 'DELETE'], ['/channels/news/credentials', 'GET'],
         ['/channels/news/members', 'GET'],
         ['/channels/news/members/id', 'DELETE'], ['/logout', 'POST']]) {
@@ -87,6 +87,14 @@ test('credentials are revealed only for one requested channel', async t => {
     assert.equal(calls.length, 2);
 });
 
+test('administrators see the deployed version from package metadata', async t => {
+    const { request } = await start(t, true);
+    const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    const response = await request('/manage/version', 'GET', undefined, true);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { version });
+});
+
 test('dashboard deletion protects the test channel and leaves client records intact', async t => {
     const { request, calls } = await start(t, true, (sql, args) => {
         assert.match(sql, /^DELETE FROM channel WHERE name = \? AND name <> 'TestChannel'$/);
@@ -109,6 +117,7 @@ test('dashboard renders titles as text, distinguishes zero attempts, and explici
             calls.push([url, opts.method]);
             const body = url === 'channels' ? { rows: [{ name: 'News', icon: null }], next: null }
                 : url.endsWith('/credentials') ? { PushSecret: '<b>push</b>', SubscriptionSecret: null }
+                : url === 'version' ? { version: '2.0.7' }
                 : url.includes('/members') ? { rows: [], next: null }
                 : url.startsWith('activity?') ? { pushes: 1, accepted: 0, errors: 0, logging: true }
                 : { rows: [{ title, channel: 'News', time: '2026-01-01T00:00:00Z', accepted: 0, errors: 0 }], next: null };
@@ -117,6 +126,7 @@ test('dashboard renders titles as text, distinguishes zero attempts, and explici
         window.eval(asset('ui.js'));
         await new Promise(resolve => setImmediate(resolve));
         const el = id => window.document.getElementById(id);
+        assert.equal(el('version').textContent, 'Version 2.0.7');
         assert.match(el('summary').textContent, /no delivery attempts/);
         assert(el('logs').textContent.includes(title));
         assert.equal(el('logs').querySelector('img'), null);
