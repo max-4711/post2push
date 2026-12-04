@@ -151,7 +151,24 @@
         if (!list.childElementCount) list.append(node('li', 'help', 'No memberships.'));
         element('more-members').hidden = !memberCursor;
     }
+    function hideCredentials() {
+        element('credentials').hidden = true;
+        element('hide-credentials').hidden = true;
+        element('show-credentials').hidden = false;
+        element('push-secret').textContent = '';
+        element('subscription-secret').textContent = '';
+    }
+    async function showCredentials() {
+        const data = await request(channelUrl() + '/credentials');
+        element('push-secret').textContent = text(data.PushSecret);
+        element('subscription-secret').textContent = data.SubscriptionSecret === null
+            ? '(none: anyone may subscribe)' : text(data.SubscriptionSecret);
+        element('credentials').hidden = false;
+        element('hide-credentials').hidden = false;
+        element('show-credentials').hidden = true;
+    }
     async function selected() {
+        hideCredentials();
         element('editor').hidden = !channels.value;
         input('secret').value = '';
         input('icon').value = channels.selectedOptions[0]?.dataset.icon ?? '';
@@ -177,6 +194,8 @@
     on('more-channels', 'click', () => loadChannels(true));
     on('more-members', 'click', () => members(true));
     on('channels', 'change', selected);
+    on('show-credentials', 'click', showCredentials);
+    on('hide-credentials', 'click', async () => hideCredentials());
     on('edit-icon', 'submit', async () => {
         const icon = input('icon').value;
         await request(channelUrl(), 'PATCH', { IconUrl: icon });
@@ -186,9 +205,12 @@
     on('edit-secret', 'submit', async () => {
         await request(channelUrl(), 'PATCH', { SubscriptionSecret: input('secret').value });
         input('secret').value = '';
+        hideCredentials();
     });
     on('clear-secret', 'click', async () => {
-        if (confirm(`Allow anyone to subscribe to ${channels.value}?`)) await request(channelUrl(), 'PATCH', { SubscriptionSecret: '' });
+        if (!confirm(`Allow anyone to subscribe to ${channels.value}?`)) return;
+        await request(channelUrl(), 'PATCH', { SubscriptionSecret: '' });
+        hideCredentials();
     });
     on('delete-channel', 'click', async () => {
         if (prompt('To permanently delete this channel and all its memberships, type its exact name:') !== channels.value) return;

@@ -53,6 +53,8 @@
     #log-state { color: var(--muted); font-size: .875rem }
     #logs, #members { list-style: none; padding: 0; margin: .75rem 0 }
     #logs li, #members li { padding: .85rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere }
+    #credentials dd { font-size: 1rem; font-weight: 400; margin-bottom: .75rem; overflow-wrap: anywhere }
+    #credentials code { user-select: all }
     .log-heading, .member-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap }
     .log-heading { color: var(--muted); font-size: .8rem }
     .log-title { display: block; margin: .3rem 0; font-weight: 600 }
@@ -121,9 +123,17 @@
         <div class="settings">
           <form id="edit-icon"><label>Channel icon URL <input id="icon" type="url" maxlength="200" placeholder="https://..."></label><p class="help">Leave blank to clear the icon.</p><button class="primary">Save icon</button></form>
           <div class="secret-settings">
-            <form id="edit-secret"><label>New subscription secret <input id="secret" type="password" maxlength="40" autocomplete="new-password" required></label><p class="help">Existing secrets are never displayed.</p><button class="primary">Replace secret</button></form>
+            <form id="edit-secret"><label>New subscription secret <input id="secret" type="password" maxlength="40" autocomplete="new-password" required></label><p class="help">Use Show credentials to read the current secret.</p><button class="primary">Replace secret</button></form>
             <button id="clear-secret">Allow subscription without a secret</button>
           </div>
+        </div>
+        <div class="subsection">
+          <h3>Credentials</h3><p class="help">Secrets needed to push to and subscribe to this channel. Shown only on request.</p>
+          <p><button id="show-credentials">Show credentials</button> <button id="hide-credentials" hidden>Hide credentials</button></p>
+          <dl id="credentials" hidden>
+            <dt>Push secret</dt><dd><code id="push-secret"></code></dd>
+            <dt>Subscription secret</dt><dd><code id="subscription-secret"></code></dd>
+          </dl>
         </div>
         <div class="subsection">
           <h3>Memberships</h3><p class="help">Removing a membership is not a ban. The client can subscribe again if it meets the channel's subscription requirements.</p>

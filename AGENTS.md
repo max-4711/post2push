@@ -47,8 +47,11 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 
 - Management routes and assets are mounted outside the public directory and
   before public CORS middleware. All management operations except OIDC login
-  and callback require the same administrator guard. Do not select or expose
-  existing tokens or secrets when adding management projections.
+  and callback require the same administrator guard. Agreed decision: channel
+  push and subscription secrets are revealed to administrators only by the
+  dedicated per-channel `credentials` operation on explicit request. Do not
+  add tokens or secrets to other management projections (lists, memberships,
+  logs); client and subscription tokens stay unexposed.
 - Count channel pushes after dispatch settles. Keep aggregate counts, title-only
   history, and cumulative exporter counters independently gated; never pass
   a whole payload or receiver record into telemetry. A failed telemetry write
