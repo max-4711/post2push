@@ -119,19 +119,18 @@ namespace Post2Push {
     export interface Channel {
         name: string;
         secret: string;
-        icon?: string;
     }
 
-    export function channel(name: string, secret = '', icon?: string): Channel {
+    export function channel(name: string, secret = ''): Channel {
         if (!/^[a-zA-Z0-9]{1,50}$/.test(name)) throw new Error('channelInvalid');
-        return { name, secret, icon: httpUrl(icon) };
+        return { name, secret };
     }
 
     export function subscriptionLink(search: string, hash: string): Channel | undefined {
         const fragment = new URLSearchParams(hash.replace(/^#/, ''));
         const params = fragment.has('channel') ? fragment : new URLSearchParams(search);
         const name = params.get('channel');
-        return name === null ? undefined : channel(name, params.get('secret') ?? '', params.get('icon') ?? undefined);
+        return name === null ? undefined : channel(name, params.get('secret') ?? '');
     }
 
     export function language(preferences: readonly string[]): 'de' | 'en' {
@@ -177,8 +176,8 @@ namespace Post2Push {
             }
         }
 
-        async json(path: string, method: string, body: unknown): Promise<Record<string, unknown>> {
-            const response = await this.request(`${apiUrl}${path}`, {
+        async json(path: string, method: string, body?: unknown): Promise<Record<string, unknown>> {
+            const response = await this.request(`${apiUrl}${path}`, body === undefined ? { method, signal: AbortSignal.timeout(30_000) } : {
                 method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
                 signal: AbortSignal.timeout(30_000)
             });
@@ -216,6 +215,28 @@ namespace Post2Push {
             }
             const tokens = this.readTokens();
             if (!tokens.includes(result.SubscriptionToken)) this.saveTokens([...tokens, result.SubscriptionToken]);
+        }
+
+        /** Cancels this device's subscription on the server; an already missing subscription counts as cancelled. */
+        async unsubscribe(channelName: string): Promise<void> {
+            const clientToken = this.readTokens()[0];
+            if (!clientToken) return;
+            let result: Record<string, unknown>;
+            try {
+                result = await this.json('/subscriptions', 'DELETE', { ChannelName: channelName, ClientToken: clientToken });
+            } catch (error) {
+                if (error instanceof ApiError && error.status === 410) return;
+                throw error;
+            }
+            const tokens = this.readTokens();
+            if (typeof result.SubscriptionToken === 'string' && tokens.indexOf(result.SubscriptionToken) > 0) {
+                this.saveTokens(tokens.filter(token => token !== result.SubscriptionToken));
+            }
+        }
+
+        async channelIcon(channelName: string): Promise<string | undefined> {
+            const result = await this.json(`/channels/${encodeURIComponent(channelName)}`, 'GET');
+            return httpUrl(result.IconUrl);
         }
     }
 

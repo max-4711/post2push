@@ -109,6 +109,11 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 - Re-subscription credentials are stored in plaintext on the device only after
   an accepted subscription, with explicit privacy guidance. Cookies cannot
   recover channel names or secrets; never infer them from tokens.
+- Remembered channels and invitation links carry no logo; the receiver displays
+  the channel's configured icon from `GET /channels/{name}`. Unsubscribing cancels
+  on the server via `DELETE /subscriptions` (channel name + client token, which
+  also covers older remembered channels without a known subscription token)
+  before forgetting the channel locally.
 - Retention is based on receipt time, with browser-managed cleanup on push,
   open/resume, and while visible, not an exact background timer.
 - UI language follows browser preferences (German/English, English fallback).

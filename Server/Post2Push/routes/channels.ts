@@ -369,7 +369,54 @@ export function createChannelRouter({ config, database, sendPush, activity }: Ro
         res.status(200).json({ Message: 'Channel successfully deleted.' });
     }));
 
-    router.get('/:name', reject(501, 'Not supported.'));
+    /**
+     * @openapi
+     * /channels/{name}:
+     *   get:
+     *     tags: [Channels]
+     *     summary: Read the public metadata of a channel
+     *     description: Lets receivers display the channel's configured icon. Secrets are never returned.
+     *     parameters:
+     *       - name: name
+     *         in: path
+     *         required: true
+     *         description: Name of the push channel.
+     *         schema:
+     *           type: string
+     *     responses:
+     *       '200':
+     *         description: Channel metadata.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               required: [Name, IconUrl]
+     *               properties:
+     *                 Name:
+     *                   type: string
+     *                 IconUrl:
+     *                   type: [string, 'null']
+     *                   description: Icon shown with the channel's notifications, if configured.
+     *       '404':
+     *         description: The channel does not exist.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
+     *       '500':
+     *         $ref: '#/components/responses/ServerError'
+     */
+    router.get('/:name', asyncHandler(async (req, res) => {
+        const name = routeParameter(req, 'name');
+        const [channel] = await database.query<{ name: string; icon_url: string | null }[]>(
+            'SELECT name, icon_url FROM channel WHERE name = ?', [name]);
+        if (channel === undefined) {
+            throw new HttpError(404, 'Channel not existing');
+        }
+        res.status(200).json({ Name: channel.name, IconUrl: nonEmpty(channel.icon_url ?? undefined) ?? null });
+    }));
     router.post('/:name', reject(405, 'POST not allowed.'));
 
     /**
