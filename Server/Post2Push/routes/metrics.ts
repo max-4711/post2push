@@ -73,7 +73,7 @@ export function createMetricsRouter({ activity, database }: RouteDependencies): 
             res.set('WWW-Authenticate', 'Bearer');
             throw new HttpError(401, 'Invalid metrics token');
         }
-        // mysql otherwise converts BIGINT to a JS number, losing precision above 2^53.
+        // mysql2 otherwise converts BIGINT to a JS number, losing precision above 2^53.
         const rows = await database.query<CounterRow[]>(
             'SELECT channel_name, CAST(pushes AS CHAR) AS pushes, CAST(accepted AS CHAR) AS accepted, CAST(errors AS CHAR) AS errors FROM push_activity_counter ORDER BY channel_name');
         res.set('Content-Type', 'text/plain; version=0.0.4; charset=utf-8').send(exposition(rows));

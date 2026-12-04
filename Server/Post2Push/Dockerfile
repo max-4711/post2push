@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 WORKDIR /workspace/Server/Post2Push
 COPY Server/Post2Push/package.json Server/Post2Push/package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -8,7 +8,7 @@ COPY Server/Post2Push/ ./
 COPY LICENSE /workspace/LICENSE
 RUN npm run build
 
-FROM node:24-alpine
+FROM node:26-alpine
 ENV NODE_ENV=production \
     PORT=60000
 WORKDIR /app

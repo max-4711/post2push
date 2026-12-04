@@ -262,8 +262,8 @@ The API is then available at `http://localhost:60000/post2push/`. The container
 configures the public files from `APP_URL`, `BASE_ROUTE`, and `VAPID_PUBLIC_KEY`
 at startup. The application serves plain HTTP; browser pages and clients call
 `https://APP_URL`, so subscribing from a browser requires a TLS reverse proxy in
-front of the container. The database uses MariaDB because the `mysql` driver does
-not support MySQL 8's default `caching_sha2_password` authentication.
+front of the container. The application also supports MySQL 8, including its
+default `caching_sha2_password` authentication.
 
 ## Branching model
 
@@ -276,7 +276,7 @@ not support MySQL 8's default `caching_sha2_password` authentication.
 ## GitHub CI
 
 `.github/workflows/ci.yml` builds and tests every pushed branch and every pull
-request targeting `master` or `release`, using Node 24 LTS, a locked local
+request targeting `master` or `release`, using Node 26 LTS, a locked local
 TypeScript compiler, and `npm ci`. It also checks that the Docker image builds.
 After successful checks on `release`, it creates a deployment artifact containing
 `deploy.zip`, with compiled JavaScript, configured public files, and production
@@ -369,7 +369,7 @@ will deploy automatically after any environment approval.
 
 ### Deployment host configuration
 
-Select **Node 24.x** and startup file **`app.js`** for this application in cPanel.
+Select **Node 26.x** and startup file **`app.js`** for this application in cPanel.
 Confirm that its application root matches `DEPLOY_PATH`. Configure these runtime
 environment variables in cPanel's application settings before deploying:
 
@@ -432,8 +432,7 @@ Test registration, a real push, and re-subscription on the intended browsers
 (including a Home Screen app on iOS), and check Passenger logs after deployment.
 The workflow requests a restart but has no automatic rollback or startup probe.
 For public support, define a contact and a private vulnerability-reporting channel
-in repository settings. Runtime dependency upgrades remain a separate
-compatibility task; see `AGENTS.md`.
+in repository settings.
 
 ### Abuse protection
 
@@ -456,7 +455,7 @@ compatibility task; see `AGENTS.md`.
 
 ### Local checks
 
-From `Server/Post2Push`, with Node 24 available:
+From `Server/Post2Push`, with Node 26 available:
 
 ```sh
 npm ci

@@ -1,4 +1,4 @@
-import mysql = require('mysql');
+import mysql = require('mysql2/promise');
 import DbConfig = require('./config/db.config');
 
 export interface WriteResult {
@@ -18,11 +18,12 @@ export class DatabaseError extends Error {
     public readonly errno: number | undefined;
     public readonly connectionFailed: boolean;
 
-    constructor(cause: mysql.MysqlError) {
+    constructor(cause: unknown) {
         super('Database query failed', { cause });
         this.name = 'DatabaseError';
-        this.errno = cause.errno;
-        this.connectionFailed = cause.fatal;
+        const details: { errno?: unknown; fatal?: unknown } = typeof cause === 'object' && cause !== null ? cause : {};
+        this.errno = typeof details.errno === 'number' ? details.errno : undefined;
+        this.connectionFailed = details.fatal === true;
     }
 
     get isDuplicateKey(): boolean {
@@ -39,21 +40,21 @@ export function createMysqlDatabase(config: DbConfig): Database {
         user: config.user,
         password: config.password,
         waitForConnections: config.waitForConnections,
-        port: config.port
+        port: config.port,
+        // Return DECIMAL values (e.g. SUM results) as numbers, as the former mysql driver did.
+        decimalNumbers: true
     });
 
     return {
-        query<T>(sql: string, values: readonly unknown[] = []): Promise<T> {
-            return new Promise<T>((resolve, reject) => {
-                pool.query(sql, [...values], (error, results: T) => {
-                    if (error) {
-                        reject(new DatabaseError(error));
-                    }
-                    else {
-                        resolve(results);
-                    }
-                });
-            });
+        async query<T>(sql: string, values: readonly unknown[] = []): Promise<T> {
+            try {
+                const [results] = await pool.query(sql, [...values]);
+                // Callers declare the row shape they selected; rows are validated where they are used.
+                return results as T;
+            }
+            catch (error) {
+                throw new DatabaseError(error);
+            }
         }
     };
 }

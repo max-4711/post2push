@@ -122,8 +122,6 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   presents client addresses. If the rate-limiting warning about loopback/unknown
   addresses is logged, configure `TRUST_PROXY`; without it, rate limiting is
   inactive for all proxied requests.
-- **Proposed:** runtime dependency upgrades (Express 5 and `mysql2`) require
-  separate compatibility review.
 - **Proposed, deferred:** store push and subscription secrets hashed
   (requires a migration script for existing installations).
 - Client deduplication hashes the serialized delivery details, not the endpoint:
@@ -135,6 +133,3 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   401 after); channel names are not secret, so this is accepted for now.
 - User-facing notification texts are still German (`Schließen` action, subscription
   confirmation `Es funktioniert, ...`); decide on the UI language before changing them.
-- The `mysql` driver cannot authenticate with MySQL 8's default
-  `caching_sha2_password`; the Docker environment therefore uses MariaDB. Migrating
-  to `mysql2` removes this restriction.

@@ -54,7 +54,7 @@ export function nonEmpty(value: string | undefined): string | undefined {
 
 export function routeParameter(req: Request, name: string): string {
     const value = req.params[name];
-    if (value === undefined) {
+    if (typeof value !== 'string') {
         throw new HttpError(400, 'Missing ' + name);
     }
     return value;
