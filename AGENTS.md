@@ -79,6 +79,10 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 - The authorized purge removes channels inactive for 365 days; if a channel has
   never been pushed to, its creation time is the activity baseline. `TestChannel`
   is exempt.
+- Client registration and update validate the `DeliveryDetails` keys
+  (`hasValidDeliveryKeys`: base64url, `p256dh` a valid P-256 point, `auth` 16
+  bytes). Stored registrations are only checked structurally when pushing, so
+  older invalid ones count as push errors instead of blocking the push.
 - A push-provider HTTP 404/410 disables delivery conditionally on both the client
   token and the rejected delivery-details hash, preserving subscriptions.
   Explicitly assign `modification_timestamp = modification_timestamp` when
@@ -127,8 +131,6 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 - Client deduplication hashes the serialized delivery details, not the endpoint:
   the same endpoint with different keys or `expirationTime` creates another
   client (duplicate notifications). Uniqueness per endpoint would need a migration.
-- `DeliveryDetails` keys are not validated (`p256dh` must decode to 65 bytes,
-  `auth` to 16); invalid keys only fail when pushing.
 - Push responses reveal whether a channel exists (400 before the secret check,
   401 after); channel names are not secret, so this is accepted for now.
 - User-facing notification texts are still German (`Schließen` action, subscription

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createECDH, randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
 
@@ -7,7 +8,9 @@ const { createApp } = require('../dist/application.js');
 const { DatabaseError } = require('../dist/database.js');
 
 const config = { channelcreationsecret: 'creation-secret', applicationUrl: 'push.example.com/p2p', baseRoute: '/p2p', pushServiceHosts: ['push.example.net', '*.push.example.org'] };
-const deliveryDetails = { endpoint: 'https://push.example.net/abc', expirationTime: null, keys: { p256dh: 'key', auth: 'auth' } };
+const p256dh = createECDH('prime256v1').generateKeys('base64url');
+const auth = randomBytes(16).toString('base64url');
+const deliveryDetails = { endpoint: 'https://push.example.net/abc', expirationTime: null, keys: { p256dh, auth } };
 
 /** Starts the app with a scripted fake database; `respond(sql, values)` returns each query's result. */
 async function startApp(t, respond, sendPush = async () => {}) {
@@ -345,11 +348,29 @@ test('fractional message TTLs are sent as whole seconds', async t => {
 
 test('delivery details exceeding the database column are rejected', async t => {
     const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
-    const oversized = { ...deliveryDetails, keys: { p256dh: 'key', auth: 'x'.repeat(65536) } };
+    const oversized = { ...deliveryDetails, endpoint: deliveryDetails.endpoint + '/' + 'x'.repeat(65536) };
 
     assert.equal((await request('POST', '/clients', { DeliveryDetails: oversized })).status, 400);
     assert.equal((await request('PUT', '/clients/token', { DeliveryDetails: oversized })).status, 400);
     assert.equal(queries.length, 0);
+});
+
+test('delivery keys must be base64url-encoded with a valid P-256 public key and a 16-byte auth secret', async t => {
+    const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
+    const offCurve = Buffer.from(p256dh, 'base64url');
+    offCurve[64] ^= 1;
+    const withKeys = keys => ({ DeliveryDetails: { ...deliveryDetails, keys: { ...deliveryDetails.keys, ...keys } } });
+
+    assert.equal((await request('POST', '/clients', withKeys({ auth: auth + '==' }))).status, 201);
+    for (const keys of [{ p256dh: 'key' }, { p256dh: offCurve.toString('base64url') }, { p256dh: p256dh.slice(0, -2) },
+        { p256dh: Buffer.from(p256dh, 'base64url').toString('base64') + '!' }, { auth: 'auth' },
+        { auth: randomBytes(17).toString('base64url') }, { auth: auth.slice(0, -1) + '*' }]) {
+        const response = await request('POST', '/clients', withKeys(keys));
+        assert.equal(response.status, 400, JSON.stringify(keys));
+        assert.match(response.body.Error, /keys must be base64url-encoded/);
+        assert.equal((await request('PUT', '/clients/token', withKeys(keys))).status, 400, JSON.stringify(keys));
+    }
+    assert.equal(queries.length, 1);
 });
 
 test('a concurrently created subscription returns the existing token instead of an error', async t => {
@@ -400,13 +421,13 @@ test('pushes skip stored clients of disallowed push services without removing th
 test('only delivery-relevant fields of DeliveryDetails are stored, in the client\'s field order', async t => {
     const { queries, request } = await startApp(t, () => ({ affectedRows: 1 }));
 
-    await request('POST', '/clients', { DeliveryDetails: { keys: { auth: 'auth', p256dh: 'key', extra: 1 }, padding: 'x', endpoint: deliveryDetails.endpoint } });
+    await request('POST', '/clients', { DeliveryDetails: { keys: { auth, p256dh, extra: 1 }, padding: 'x', endpoint: deliveryDetails.endpoint } });
     await request('PUT', '/clients/token', { DeliveryDetails: { ...deliveryDetails, expirationTime: 1700000000000, extra: true } });
     const invalid = await request('POST', '/clients', { DeliveryDetails: { ...deliveryDetails, expirationTime: 'soon' } });
 
     assert.deepEqual(queries.map(q => q.values[q.sql.startsWith('INSERT') ? 2 : 0]), [
-        JSON.stringify({ keys: { auth: 'auth', p256dh: 'key' }, endpoint: deliveryDetails.endpoint }),
-        JSON.stringify({ endpoint: deliveryDetails.endpoint, expirationTime: 1700000000000, keys: { p256dh: 'key', auth: 'auth' } })
+        JSON.stringify({ keys: { auth, p256dh }, endpoint: deliveryDetails.endpoint }),
+        JSON.stringify({ endpoint: deliveryDetails.endpoint, expirationTime: 1700000000000, keys: { p256dh, auth } })
     ]);
     assert.equal(invalid.status, 400);
 });

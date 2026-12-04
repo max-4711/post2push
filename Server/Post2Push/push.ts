@@ -1,3 +1,4 @@
+import { createECDH } from 'crypto';
 import webpush = require('web-push');
 import AppConfig = require('./config/app.config');
 import { isJsonObject } from './http/validation';
@@ -55,6 +56,34 @@ export function isDeliveryDetails(value: unknown): value is DeliveryDetails {
     }
     try {
         return new URL(value.endpoint).protocol === 'https:';
+    }
+    catch {
+        return false;
+    }
+}
+
+/** Decodes unpadded (or padded) base64url; `undefined` for other alphabets or malformed lengths. */
+function decodeBase64Url(value: string): Buffer | undefined {
+    const unpadded = value.replace(/={1,2}$/, '');
+    // Buffer decoding silently skips invalid characters, so the alphabet is checked first.
+    return /^[A-Za-z0-9_-]+$/.test(unpadded) && unpadded.length % 4 !== 1 ? Buffer.from(unpadded, 'base64url') : undefined;
+}
+
+const keyAgreement = createECDH('prime256v1');
+keyAgreement.generateKeys();
+
+/**
+ * Checks the message encryption keys (RFC 8291): `p256dh` must be an uncompressed P-256 public key
+ * (65 bytes) and `auth` a 16-byte secret. web-push only checks lengths, and only when pushing.
+ */
+export function hasValidDeliveryKeys(details: DeliveryDetails): boolean {
+    const publicKey = decodeBase64Url(details.keys.p256dh);
+    if (decodeBase64Url(details.keys.auth)?.length !== 16 || publicKey?.length !== 65) {
+        return false;
+    }
+    try {
+        keyAgreement.computeSecret(publicKey);
+        return true;
     }
     catch {
         return false;

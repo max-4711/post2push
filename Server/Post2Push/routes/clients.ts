@@ -6,7 +6,7 @@ import { DatabaseError, WriteResult } from '../database';
 import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, JsonObject, optionalString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken } from '../helpers/tokens';
-import { canonicalDeliveryDetails, isAllowedPushEndpoint, isDeliveryDetails } from '../push';
+import { canonicalDeliveryDetails, hasValidDeliveryKeys, isAllowedPushEndpoint, isDeliveryDetails } from '../push';
 import { requireMaximumLength, RouteDependencies } from './shared';
 
 /** Capacity of the `client.delivery_details` TEXT column. */
@@ -25,6 +25,9 @@ function clientInput(body: JsonObject, allowedHosts: readonly string[]): ClientI
     }
     if (!isDeliveryDetails(deliveryDetails)) {
         throw new HttpError(400, 'DeliveryDetails must contain an https endpoint and the keys p256dh and auth');
+    }
+    if (!hasValidDeliveryKeys(deliveryDetails)) {
+        throw new HttpError(400, 'DeliveryDetails keys must be base64url-encoded: p256dh a P-256 public key, auth 16 bytes');
     }
     if (!isAllowedPushEndpoint(deliveryDetails.endpoint, allowedHosts)) {
         throw new HttpError(400, 'DeliveryDetails endpoint does not belong to a supported push service');
