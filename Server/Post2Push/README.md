@@ -104,8 +104,12 @@ OS notification. The inbox provides the same links when a platform opens the app
 instead of honoring an OS notification action. Clearing history does not dismiss
 OS notifications or cancel subscriptions.
 
-After a successful subscription, the receiver saves the channel name,
-subscription secret, and optional logo locally. **Re-subscribe to all** (or the
+After a successful subscription, the receiver saves the channel name and
+subscription secret locally. Channel logos are not stored: the receiver shows the
+icon configured for the channel (`GET /channels/{name}`), or the Post2Push logo
+if none is configured. Logos saved by older receiver versions are ignored. Like
+channel names, configured icon URLs are public, even for channels protected by a
+subscription secret. **Re-subscribe to all** (or the
 button for one channel) reads the current browser push subscription, updates the
 client's delivery details, and requests each channel subscription again. A
 missing client is re-registered; a delivery-details conflict resolves through
@@ -120,7 +124,12 @@ subscription tokens. Tokens are also kept in local storage; the cookie is
 maintained when the list fits its size limit. Cookies
 contain no channel names or secrets: existing subscriptions continue working, but
 their details must be entered successfully once to enable re-subscription.
-**Forget** removes only the remembered channel and secret; it does not unsubscribe.
+**Unsubscribe** first cancels this device's subscription on the server
+(`DELETE /subscriptions` with channel name and client token, so it also works for
+channels remembered before subscription tokens were associated with channels),
+then removes the remembered channel, secret, and subscription token. A
+subscription that no longer exists counts as cancelled; if the server cannot be
+reached, the channel stays remembered so you can retry.
 
 Remembered secrets and tokens are readable by anyone with access to this
 browser's site storage. Do not use this feature on shared/untrusted devices.
@@ -137,18 +146,16 @@ the intended devices.
 ### One-click subscription links
 
 The receiver's **Create subscription link** button constructs a link from the
-entered channel name, subscription secret, and optional logo URL without
-subscribing. You can also construct one yourself:
+entered channel name and subscription secret without subscribing. You can also construct one yourself:
 
 ```text
-https://push.example.com/post2push/public/subscribe.html#channel=News&secret=subscription-secret&icon=https%3A%2F%2Fexample.com%2Flogo.png
+https://push.example.com/post2push/public/subscribe.html#channel=News&secret=subscription-secret
 ```
 
 Use `URLSearchParams` (or equivalent URL encoding) for parameter values.
-`channel` is required; `secret` and `icon` are optional. Only http(s) logo/action
-URLs without embedded credentials are used. Logos in invitations are supplied
-by the link author, not verified against the channel; omitting `icon` uses the
-Post2Push logo because the API has no channel-metadata read endpoint.
+`channel` is required; `secret` is optional. The `icon` parameter of older links
+is ignored: invitations show the logo configured for the channel. Only http(s)
+logo/action URLs without embedded credentials are used.
 
 Opening an invitation shows the channel name/logo and a Subscribe button; it
 never subscribes automatically. On success the full receiver is shown. The same

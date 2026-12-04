@@ -17,9 +17,10 @@ namespace Post2PushClient {
             help: 'On iPhone/iPad, add this app to the Home Screen first. Notifications require your permission.',
             historyError: 'Notification history could not be saved or loaded. Check this browser’s site storage settings.',
             error: 'Could not complete the operation: ', channelInvalid: 'Use a channel name of 1–50 letters or digits.',
-            remove: 'Remove notification', open: 'Open link', forget: 'Forget', forgetConfirm: 'Forget this channel and its saved secret? This does not unsubscribe you.',
+            remove: 'Remove notification', open: 'Open link', forget: 'Unsubscribe', forgetConfirm: 'Unsubscribe from this channel and remove its saved secret from this device?',
+            unsubscribed: 'Unsubscribed and removed from this device.',
             invitation: 'You are invited to subscribe to', manual: 'Enter a different channel', link: 'Create subscription link',
-            linkWarning: 'This link contains the subscription secret. Share it only with intended subscribers. The logo is supplied by the link author.',
+            linkWarning: 'This link contains the subscription secret. Share it only with intended subscribers.',
             tools: 'API tools', create: 'Create channel', creationSecret: 'Channel creation secret', pushSecret: 'Push secret',
             post: 'Send notification', title: 'Title', body: 'Message', actionUrl: 'Link URL (optional)', persistent: 'Keep notification visible',
             sent: 'Notification sent.', created: 'Channel created. Save its push secret:', reference: 'API reference',
@@ -44,9 +45,10 @@ namespace Post2PushClient {
             help: 'Füge diese App auf iPhone/iPad zuerst zum Home-Bildschirm hinzu. Benachrichtigungen benötigen deine Erlaubnis.',
             historyError: 'Der Nachrichtenverlauf konnte nicht gespeichert oder geladen werden. Prüfe die Website-Speichereinstellungen des Browsers.',
             error: 'Der Vorgang konnte nicht abgeschlossen werden: ', channelInvalid: 'Verwende einen Kanalnamen mit 1–50 Buchstaben oder Ziffern.',
-            remove: 'Nachricht entfernen', open: 'Link öffnen', forget: 'Vergessen', forgetConfirm: 'Diesen Kanal und sein gespeichertes Geheimnis vergessen? Das Abonnement bleibt bestehen.',
+            remove: 'Nachricht entfernen', open: 'Link öffnen', forget: 'Abbestellen', forgetConfirm: 'Diesen Kanal abbestellen und sein gespeichertes Geheimnis von diesem Gerät entfernen?',
+            unsubscribed: 'Abbestellt und von diesem Gerät entfernt.',
             invitation: 'Du bist eingeladen, diesen Kanal zu abonnieren:', manual: 'Anderen Kanal eingeben', link: 'Abonnement-Link erstellen',
-            linkWarning: 'Dieser Link enthält das Abonnement-Geheimnis. Teile ihn nur mit den vorgesehenen Empfängern. Das Logo stammt vom Ersteller des Links.',
+            linkWarning: 'Dieser Link enthält das Abonnement-Geheimnis. Teile ihn nur mit den vorgesehenen Empfängern.',
             tools: 'API-Werkzeuge', create: 'Kanal erstellen', creationSecret: 'Geheimnis zur Kanalerstellung', pushSecret: 'Push-Geheimnis',
             post: 'Nachricht senden', title: 'Titel', body: 'Nachricht', actionUrl: 'Link-URL (optional)', persistent: 'Benachrichtigung sichtbar halten',
             sent: 'Nachricht gesendet.', created: 'Kanal erstellt. Speichere sein Push-Geheimnis:', reference: 'API-Referenz',
@@ -108,7 +110,7 @@ namespace Post2PushClient {
             if (!Post2Push.isObject(entry) || typeof entry.name !== 'string' || typeof entry.secret !== 'string') {
                 throw new Error('Invalid saved channel.');
             }
-            return Post2Push.channel(entry.name, entry.secret, typeof entry.icon === 'string' ? entry.icon : undefined);
+            return Post2Push.channel(entry.name, entry.secret);
         });
     }
 
@@ -118,6 +120,7 @@ namespace Post2PushClient {
     }
 
     const broker = new Post2Push.Broker(fetch.bind(globalThis), readTokens, writeTokens);
+    const channelIcons = new Map<string, Promise<string | undefined>>();
 
     function registration(): Promise<ServiceWorkerRegistration> {
         if (!registrationPromise) {
@@ -214,6 +217,23 @@ namespace Post2PushClient {
         return image;
     }
 
+    function channelLogo(name: string): HTMLImageElement {
+        const image = logo(undefined);
+        let icon = channelIcons.get(name);
+        if (!icon) {
+            icon = broker.channelIcon(name).catch((error: unknown) => {
+                // An unknown channel keeps the default logo; other failures are retried on the next render.
+                if (error instanceof Post2Push.ApiError && error.status === 404) return undefined;
+                channelIcons.delete(name);
+                console.warn(`Unable to load the logo of channel ${name}:`, error);
+                return undefined;
+            });
+            channelIcons.set(name, icon);
+        }
+        void icon.then(url => { if (url) image.src = url; });
+        return image;
+    }
+
     function renderChannels(): void {
         const channels = readChannels();
         const container = element('channel-list', HTMLElement);
@@ -230,13 +250,14 @@ namespace Post2PushClient {
             const forget = button(text.forget, () => {
                 if (!confirm(text.forgetConfirm)) return;
                 void operation(async () => {
+                    await broker.unsubscribe(channel.name);
                     localStorage.setItem(channelsKey, JSON.stringify(readChannels().filter(saved => saved.name !== channel.name)));
                     renderChannels();
-                    feedback(text.saved);
+                    feedback(text.unsubscribed);
                 });
             }, 'quiet');
             forget.dataset.operation = '';
-            row.append(logo(channel.icon), name, retry, forget);
+            row.append(channelLogo(channel.name), name, retry, forget);
             container.append(row);
         }
         setBusy();
@@ -339,7 +360,7 @@ namespace Post2PushClient {
                     <div id="invitation" hidden><p data-i18n="invitation"></p><div id="invite-channel" class="invite-channel"></div>
                     <button id="manual" class="quiet" data-i18n="manual"></button></div>
                     <form id="subscribe-form">
-                        <div id="manual-fields">${field('channel', 'channel', 'text', true)}${field('secret', 'secret', 'password')}${field('icon', 'icon', 'url')}</div>
+                        <div id="manual-fields">${field('channel', 'channel', 'text', true)}${field('secret', 'secret', 'password')}</div>
                         <p class="hint" data-i18n="privacy"></p><p class="hint" data-i18n="help"></p>
                         <div class="actions"><button type="submit" data-operation data-i18n="subscribe"></button>
                         <button type="button" id="make-link" class="secondary" data-operation data-i18n="link"></button></div>
@@ -371,7 +392,7 @@ namespace Post2PushClient {
         element('subscribe-form', HTMLFormElement).addEventListener('submit', event => {
             event.preventDefault();
             void operation(async () => {
-                const selected = Post2Push.channel(value('channel'), value('secret'), value('icon'));
+                const selected = Post2Push.channel(value('channel'), value('secret'));
                 const token = await updatePush();
                 await subscribe(selected, token);
                 delete document.body.dataset.invitation;
@@ -400,10 +421,9 @@ namespace Post2PushClient {
         });
         element('make-link', HTMLButtonElement).addEventListener('click', () => {
             void operation(async () => {
-                const selected = Post2Push.channel(value('channel'), value('secret'), value('icon'));
+                const selected = Post2Push.channel(value('channel'), value('secret'));
                 const params = new URLSearchParams({ channel: selected.name });
                 if (selected.secret) params.set('secret', selected.secret);
-                if (selected.icon) params.set('icon', selected.icon);
                 element('subscription-link', HTMLInputElement).value = `${Post2Push.apiUrl}/public/subscribe.html#${params}`;
                 element('link-result', HTMLElement).hidden = false;
                 feedback(text.linkWarning);
@@ -420,10 +440,9 @@ namespace Post2PushClient {
                 document.body.dataset.invitation = 'true';
                 element('channel', HTMLInputElement).value = invite.name;
                 element('secret', HTMLInputElement).value = invite.secret;
-                element('icon', HTMLInputElement).value = invite.icon ?? '';
                 const name = document.createElement('strong');
                 name.textContent = invite.name;
-                element('invite-channel', HTMLElement).append(logo(invite.icon), name);
+                element('invite-channel', HTMLElement).append(channelLogo(invite.name), name);
                 element('invitation', HTMLElement).hidden = false;
                 element('manual-fields', HTMLElement).hidden = true;
                 element('make-link', HTMLButtonElement).hidden = true;
@@ -460,9 +479,9 @@ namespace Post2PushClient {
         element('create-form', HTMLFormElement).addEventListener('submit', event => {
             event.preventDefault();
             void operation(async () => {
-                const selected = Post2Push.channel(value('create-channel'), value('create-secret'), value('create-icon'));
+                const selected = Post2Push.channel(value('create-channel'), value('create-secret'));
                 const response = await broker.json('/channels', 'POST', {
-                    Name: selected.name, SubscriptionSecret: selected.secret, IconUrl: selected.icon ?? '',
+                    Name: selected.name, SubscriptionSecret: selected.secret, IconUrl: Post2Push.httpUrl(value('create-icon')) ?? '',
                     ChannelCreationSecret: value('creation-secret')
                 });
                 element('create-result', HTMLElement).textContent = JSON.stringify(response, null, 2);

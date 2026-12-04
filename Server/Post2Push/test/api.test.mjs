@@ -324,6 +324,35 @@ test('subscribing to a protected channel requires the matching subscription secr
     assert.match(created.body.SubscriptionToken, /^[A-Za-z0-9]{45}$/);
 });
 
+test('a client can cancel its subscription by channel name and learns the deleted token', async t => {
+    let existing = [{ token: 'subscription-token' }];
+    const { queries, request } = await startApp(t, sql => {
+        if (sql.startsWith('SELECT token FROM subscription')) return existing;
+        if (sql.startsWith('DELETE FROM subscription')) return { affectedRows: existing.length };
+        throw new Error('Unexpected query: ' + sql);
+    });
+    const body = { ChannelName: 'news', ClientToken: 'client-token' };
+
+    assert.deepEqual(await request('DELETE', '/subscriptions', body),
+        { status: 200, body: { Message: 'Subscription successfully deleted.', SubscriptionToken: 'subscription-token' } });
+    assert.deepEqual(queries[0].values, ['news', 'client-token']);
+    assert.deepEqual(queries[1].values, ['subscription-token']);
+    existing = [];
+    assert.equal((await request('DELETE', '/subscriptions', body)).status, 410);
+    assert.equal((await request('DELETE', '/subscriptions', { ChannelName: 'news' })).status, 400);
+});
+
+test('channel metadata exposes only name and configured icon', async t => {
+    const { queries, request } = await startApp(t, (_sql, values) => values[0] === 'news'
+        ? [{ name: 'news', icon_url: 'https://example.com/i.png' }]
+        : values[0] === 'plain' ? [{ name: 'plain', icon_url: '' }] : []);
+
+    assert.deepEqual(await request('GET', '/channels/news'), { status: 200, body: { Name: 'news', IconUrl: 'https://example.com/i.png' } });
+    assert.match(queries[0].sql, /^SELECT name, icon_url FROM channel/);
+    assert.deepEqual((await request('GET', '/channels/plain')).body, { Name: 'plain', IconUrl: null });
+    assert.equal((await request('GET', '/channels/missing')).status, 404);
+});
+
 test('an expired endpoint found by the subscription confirmation push is disabled', async t => {
     let observeDisabled;
     const disabledObserved = new Promise(resolve => { observeDisabled = resolve; });
