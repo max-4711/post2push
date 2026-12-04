@@ -80,6 +80,17 @@ test('updating a client re-enables delivery and refreshes activity even if its d
     assert(queries.every(q => q.sql.includes('delivery_disabled = 0')));
 });
 
+test('subscription status uses the client token and channel without changing activity or sending pushes', async t => {
+    const { queries, request } = await startApp(t, (sql, values) => {
+        assert.equal(sql, 'SELECT token FROM subscription WHERE channel_name = ? AND client_token = ?');
+        return values[0] === 'News' && values[1] === 'client' ? [{ token: 'private-subscription-token' }] : [];
+    }, () => { assert.fail('Status checks must not send pushes'); });
+    assert.deepEqual(await request('GET', '/clients/client/subscriptions/News'), { status: 200, body: { Subscribed: true } });
+    assert.deepEqual(await request('GET', '/clients/unknown/subscriptions/News'), { status: 200, body: { Subscribed: false } });
+    assert.deepEqual(await request('GET', '/clients/client/subscriptions/Other'), { status: 200, body: { Subscribed: false } });
+    assert.equal(queries.length, 3);
+});
+
 test('push disables only expired endpoints and preserves their last activity', async t => {
     const expired = { ...deliveryDetails, endpoint: 'https://push.example.net/expired-410' };
     const notFound = { ...deliveryDetails, endpoint: 'https://push.example.net/expired-404' };

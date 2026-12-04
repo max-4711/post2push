@@ -28,7 +28,8 @@ namespace Post2PushClient {
             storageWarning: 'The server accepted the request, but its details could not be saved on this device: ',
             saved: 'Saved on this device', refresh: 'Refresh',
             reconnectOne: 'Re-subscribe', failedChannels: 'Some channels could not be re-subscribed:',
-            dismiss: 'Close'
+            dismiss: 'Close', alreadySubscribed: 'Already subscribed to this channel. Re-subscribe to refresh delivery details and send a confirmation.',
+            showInbox: 'Open inbox'
         },
         de: {
             tagline: 'Deine Nachrichten. Ein ruhiger Ort.', inbox: 'Posteingang', lastDay: 'Empfangen in den letzten 24 Stunden',
@@ -56,7 +57,8 @@ namespace Post2PushClient {
             storageWarning: 'Der Server hat die Anfrage bestätigt, aber ihre Daten konnten auf diesem Gerät nicht gespeichert werden: ',
             saved: 'Auf diesem Gerät gespeichert', refresh: 'Aktualisieren',
             reconnectOne: 'Erneut abonnieren', failedChannels: 'Einige Kanäle konnten nicht erneut abonniert werden:',
-            dismiss: 'Schließen'
+            dismiss: 'Schließen', alreadySubscribed: 'Dieser Kanal ist bereits abonniert. Erneutes Abonnieren aktualisiert die Zustelldaten und sendet eine Bestätigung.',
+            showInbox: 'Posteingang öffnen'
         }
     };
     type TextKey = keyof typeof translations.en;
@@ -67,6 +69,7 @@ namespace Post2PushClient {
     let busy = false;
     let registrationPromise: Promise<ServiceWorkerRegistration> | undefined;
     let renderedHistory: string | undefined;
+    let invitationChanged = false;
 
     function element<T extends HTMLElement>(id: string, type: { new(): T }): T {
         const result = document.getElementById(id);
@@ -153,7 +156,7 @@ namespace Post2PushClient {
         subscription ??= await registered.pushManager.subscribe({
             userVisibleOnly: true, applicationServerKey: Post2Push.vapidKey(Post2Push.publicVapidKey)
         });
-        return broker.updateClient(subscription.toJSON());
+        return broker.updateClient(subscription.toJSON(), Post2Push.browserName(navigator.userAgent));
     }
 
     async function operation(action: () => Promise<void>): Promise<void> {
@@ -177,6 +180,7 @@ namespace Post2PushClient {
 
     async function subscribe(channel: Post2Push.Channel, token: string): Promise<void> {
         await broker.subscribe(channel, token);
+        updateInvitationStatus(channel.name, true);
         try {
             remember(channel);
         } catch (error) {
@@ -251,6 +255,7 @@ namespace Post2PushClient {
                 if (!confirm(text.forgetConfirm)) return;
                 void operation(async () => {
                     await broker.unsubscribe(channel.name);
+                    updateInvitationStatus(channel.name, false);
                     localStorage.setItem(channelsKey, JSON.stringify(readChannels().filter(saved => saved.name !== channel.name)));
                     renderChannels();
                     feedback(text.unsubscribed);
@@ -335,6 +340,11 @@ namespace Post2PushClient {
         historyUpdates?.postMessage('updated');
     }
 
+    function historyMessage(data: unknown): void {
+        if (data === 'updated' || (Post2Push.isObject(data) && data.type === 'history-updated')) void renderHistory();
+        if (Post2Push.isObject(data) && data.type === 'history-error') feedback(text.historyError, true);
+    }
+
     function field(id: string, key: TextKey, type = 'text', required = false): string {
         return `<label for="${id}" data-i18n="${key}"></label><input id="${id}" type="${type}" ${required ? 'required' : ''} ${type === 'password' ? 'autocomplete="off"' : ''}>`;
     }
@@ -358,11 +368,13 @@ namespace Post2PushClient {
                 <section class="panel subscription-panel" aria-labelledby="subscribe-title">
                     <h2 id="subscribe-title" data-i18n="subscribe"></h2>
                     <div id="invitation" hidden><p data-i18n="invitation"></p><div id="invite-channel" class="invite-channel"></div>
+                    <p id="invite-status" role="status" data-i18n="alreadySubscribed" hidden></p>
+                    <button id="show-inbox" class="secondary" data-i18n="showInbox"></button>
                     <button id="manual" class="quiet" data-i18n="manual"></button></div>
                     <form id="subscribe-form">
                         <div id="manual-fields">${field('channel', 'channel', 'text', true)}${field('secret', 'secret', 'password')}</div>
                         <p class="hint" data-i18n="privacy"></p><p class="hint" data-i18n="help"></p>
-                        <div class="actions"><button type="submit" data-operation data-i18n="subscribe"></button>
+                        <div class="actions"><button id="subscribe-button" type="submit" data-operation data-i18n="subscribe"></button>
                         <button type="button" id="make-link" class="secondary" data-operation data-i18n="link"></button></div>
                     </form>
                     <div id="link-result" hidden><p class="hint" data-i18n="linkWarning"></p><label for="subscription-link" data-i18n="link"></label><input id="subscription-link" readonly></div>
@@ -392,9 +404,11 @@ namespace Post2PushClient {
         element('subscribe-form', HTMLFormElement).addEventListener('submit', event => {
             event.preventDefault();
             void operation(async () => {
+                invitationChanged = true;
                 const selected = Post2Push.channel(value('channel'), value('secret'));
                 const token = await updatePush();
                 await subscribe(selected, token);
+                showSubscriptionStatus(!element('invitation', HTMLElement).hidden);
                 delete document.body.dataset.invitation;
                 renderChannels();
                 feedback(text.subscribed);
@@ -413,11 +427,17 @@ namespace Post2PushClient {
             });
         });
         element('manual', HTMLButtonElement).addEventListener('click', () => {
+            invitationChanged = true;
             element('invitation', HTMLElement).hidden = true;
             delete document.body.dataset.invitation;
             element('manual-fields', HTMLElement).hidden = false;
             element('make-link', HTMLButtonElement).hidden = false;
+            showSubscriptionStatus(false);
             element('channel', HTMLInputElement).focus();
+        });
+        element('show-inbox', HTMLButtonElement).addEventListener('click', () => {
+            delete document.body.dataset.invitation;
+            element('inbox-title', HTMLElement).scrollIntoView?.();
         });
         element('make-link', HTMLButtonElement).addEventListener('click', () => {
             void operation(async () => {
@@ -437,7 +457,10 @@ namespace Post2PushClient {
         try {
             const invite = Post2Push.subscriptionLink(location.search, location.hash);
             if (invite) {
-                document.body.dataset.invitation = 'true';
+                if (!window.matchMedia?.('(display-mode: standalone)').matches &&
+                    !('standalone' in navigator && navigator.standalone === true)) {
+                    document.body.dataset.invitation = 'true';
+                }
                 element('channel', HTMLInputElement).value = invite.name;
                 element('secret', HTMLInputElement).value = invite.secret;
                 const name = document.createElement('strong');
@@ -450,6 +473,13 @@ namespace Post2PushClient {
                 for (const key of ['channel', 'secret', 'icon']) url.searchParams.delete(key);
                 if (new URLSearchParams(url.hash.slice(1)).has('channel')) url.hash = '';
                 window.history.replaceState(null, '', url);
+                void broker.isSubscribed(invite).then(subscribed => {
+                    if (invitationChanged) return;
+                    showSubscriptionStatus(subscribed);
+                    if (subscribed) delete document.body.dataset.invitation;
+                }).catch((error: unknown) => {
+                    if (!invitationChanged) feedback(text.error + errorText(error), true);
+                });
             }
             renderChannels();
         } catch (error) {
@@ -457,22 +487,34 @@ namespace Post2PushClient {
         }
         if (navigator.serviceWorker && window.isSecureContext) {
             navigator.serviceWorker.addEventListener('message', event => {
-                const data: unknown = event.data;
-                if (Post2Push.isObject(data) && data.type === 'history-updated') void renderHistory();
-                if (Post2Push.isObject(data) && data.type === 'history-error') feedback(text.historyError, true);
+                historyMessage(event.data);
             });
+            navigator.serviceWorker.startMessages?.();
             void registration().catch((error: unknown) => feedback(text.error + errorText(error), true));
         }
-        historyUpdates?.addEventListener('message', () => { void renderHistory(); });
+        historyUpdates?.addEventListener('message', event => { historyMessage(event.data); });
         window.addEventListener('storage', event => {
             if (event.key === channelsKey) {
                 try { renderChannels(); } catch (error) { feedback(text.error + errorText(error), true); }
             }
         });
         window.addEventListener('pageshow', () => { void renderHistory(); });
+        window.addEventListener('focus', () => { void renderHistory(); });
         document.addEventListener('visibilitychange', () => { if (!document.hidden) void renderHistory(); });
         setInterval(() => { if (!document.hidden) void renderHistory(); }, 30_000);
         void renderHistory();
+    }
+
+    function showSubscriptionStatus(subscribed: boolean): void {
+        element('invite-status', HTMLElement).hidden = !subscribed;
+        element('subscribe-button', HTMLButtonElement).textContent = subscribed ? text.reconnectOne : text.subscribe;
+    }
+
+    function updateInvitationStatus(channelName: string, subscribed: boolean): void {
+        if (!element('invitation', HTMLElement).hidden && value('channel') === channelName) {
+            invitationChanged = true;
+            showSubscriptionStatus(subscribed);
+        }
     }
 
     function setupTools(): void {
