@@ -9,11 +9,12 @@ ALTER TABLE `client`
     ADD COLUMN `endpoint_hash` CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NULL
     COMMENT 'SHA2 hash of the push endpoint; one client per endpoint' AFTER `delivery_details_hash`;
 
--- SHA2 returns the connection character set; convert it so any SQL client can run this script.
+-- SHA2 returns the connection character set and older installations use the server default
+-- collation for `delivery_details_hash`; convert both so any SQL client and schema works.
 UPDATE `client`
 SET `endpoint_hash` = COALESCE(
-    CONVERT(SHA2(JSON_UNQUOTE(JSON_EXTRACT(`delivery_details`, '$.endpoint')), 256) USING ascii) COLLATE ascii_bin,
-    `delivery_details_hash`);
+    CONVERT(SHA2(JSON_UNQUOTE(JSON_EXTRACT(`delivery_details`, '$.endpoint')), 256) USING ascii),
+    CONVERT(`delivery_details_hash` USING ascii)) COLLATE ascii_bin;
 
 CREATE TEMPORARY TABLE `client_keeper` AS
 SELECT c.`endpoint_hash`, c.`token`
