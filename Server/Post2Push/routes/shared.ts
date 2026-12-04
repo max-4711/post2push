@@ -33,13 +33,19 @@ import { secretsEqual } from '../helpers/tokens';
  *           description: Server secret (runtime variable `CHANNEL_CREATION_SECRET`) proving authorization to administer channels.
  *     DeliveryDetails:
  *       type: object
- *       description: Web Push subscription as produced by the browser's `PushSubscription.toJSON()`. Stored verbatim.
+ *       description: |
+ *         Web Push subscription as produced by the browser's `PushSubscription.toJSON()`. Only `endpoint`,
+ *         `expirationTime`, and `keys` are stored; other fields are ignored. The serialized object may not
+ *         exceed 65535 bytes.
  *       required: [endpoint, keys]
  *       properties:
  *         endpoint:
  *           type: string
  *           format: uri
  *           pattern: '^https://'
+ *           description: Must belong to an allowed push service (runtime variable `PUSH_SERVICE_HOSTS`; by default the push services of current browsers).
+ *         expirationTime:
+ *           type: [number, 'null']
  *         keys:
  *           type: object
  *           required: [p256dh, auth]
@@ -77,6 +83,16 @@ import { secretsEqual } from '../helpers/tokens';
  *         application/json:
  *           schema:
  *             $ref: '#/components/schemas/Error'
+ *     TooManyRequests:
+ *       description: Too many failed authentications or client registrations from this address; retry after the number of seconds in the `Retry-After` header.
+ *       headers:
+ *         Retry-After:
+ *           schema:
+ *             type: integer
+ *       content:
+ *         application/json:
+ *           schema:
+ *             $ref: '#/components/schemas/Error'
  *     ServerError:
  *       description: Database or other internal error.
  *       content:
@@ -84,7 +100,7 @@ import { secretsEqual } from '../helpers/tokens';
  *           schema:
  *             $ref: '#/components/schemas/Error'
  */
-export type RouteConfig = Pick<AppConfig, 'channelcreationsecret' | 'applicationUrl' | 'baseRoute'>;
+export type RouteConfig = Pick<AppConfig, 'channelcreationsecret' | 'applicationUrl' | 'baseRoute' | 'pushServiceHosts'>;
 
 export interface RouteDependencies {
     config: RouteConfig;
@@ -110,6 +126,23 @@ export function authorizeChannelAdministration(body: JsonObject, config: RouteCo
 export function requireMaximumLength(value: string | undefined, maximum: number, message: string): void {
     if (value !== undefined && value.length > maximum) {
         throw new HttpError(400, message);
+    }
+}
+
+/** Rejects values that are not absolute http(s) URLs; empty strings mean "not provided". */
+export function requireWebUrl(value: string | undefined, field: string): void {
+    if (value === undefined || value === '') {
+        return;
+    }
+    let protocol: string | undefined;
+    try {
+        protocol = new URL(value).protocol;
+    }
+    catch {
+        protocol = undefined;
+    }
+    if (protocol !== 'https:' && protocol !== 'http:') {
+        throw new HttpError(400, field + ' must be an http or https URL');
     }
 }
 

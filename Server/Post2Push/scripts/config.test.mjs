@@ -71,3 +71,39 @@ test('server configuration loads runtime secrets literally and fails on missing 
         }
     }
 });
+
+test('push service hosts default to browser services and accept custom hosts, wildcards and "*"', () => {
+    const { defaultPushServiceHosts, parsePushServiceHosts } = require('../dist/config/push-services.js');
+    assert.deepEqual(parsePushServiceHosts('default'), defaultPushServiceHosts);
+    assert.deepEqual(parsePushServiceHosts(' default , Push.Example.com:8443,*.example.org '),
+        [...defaultPushServiceHosts, 'push.example.com:8443', '*.example.org']);
+    assert.deepEqual(parsePushServiceHosts('push.example.com:443'), ['push.example.com']);
+    assert.deepEqual(parsePushServiceHosts('*'), ['*']);
+    for (const invalid of ['', ' , ', 'https://push.example.com', 'push.example.com/path', '*example.com', 'push.example.com:70000']) {
+        assert.throws(() => parsePushServiceHosts(invalid), /PUSH_SERVICE_HOSTS/, invalid);
+    }
+});
+
+test('push service hosts and proxy trust are read from the environment', () => {
+    const names = ['CHANNEL_CREATION_SECRET', 'VAPID_PRIVATE_KEY', 'VAPID_CONTACT_INFO', 'PUSH_SERVICE_HOSTS', 'TRUST_PROXY', ...Object.keys(configuration)];
+    const original = Object.fromEntries(names.map(name => [name, process.env[name]]));
+    try {
+        Object.assign(process.env, configuration, { CHANNEL_CREATION_SECRET: 's', VAPID_PRIVATE_KEY: 'k', VAPID_CONTACT_INFO: 'a@example.com' });
+        delete process.env.PUSH_SERVICE_HOSTS;
+        delete process.env.TRUST_PROXY;
+        assert(new AppConfig().pushServiceHosts.includes('fcm.googleapis.com'));
+        assert.equal(new AppConfig().trustProxy, undefined);
+        Object.assign(process.env, { PUSH_SERVICE_HOSTS: 'push.example.com', TRUST_PROXY: '1' });
+        assert.deepEqual(new AppConfig().pushServiceHosts, ['push.example.com']);
+        assert.equal(new AppConfig().trustProxy, 1);
+        process.env.TRUST_PROXY = 'loopback, 10.0.0.0/8';
+        assert.equal(new AppConfig().trustProxy, 'loopback, 10.0.0.0/8');
+        process.env.PUSH_SERVICE_HOSTS = 'not a host';
+        assert.throws(() => new AppConfig(), /Invalid push service host/);
+    } finally {
+        for (const name of names) {
+            if (original[name] === undefined) delete process.env[name];
+            else process.env[name] = original[name];
+        }
+    }
+});

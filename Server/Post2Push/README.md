@@ -12,7 +12,7 @@ channel's push API. MySQL stores channels, clients, and subscriptions.
 | `app.ts` | Startup entry point: loads configuration, wires real dependencies, listens |
 | `application.ts` | `createApp(dependencies)`: Express app, CORS, route mounting, error handling |
 | `routes/` | Base API, channel management/push, clients, and subscriptions |
-| `http/` | HTTP errors, async handler wrapper, request validation helpers |
+| `http/` | HTTP errors, async handler wrapper, request validation, rate limiting |
 | `database.ts` | Promise-based MySQL pool access (`Database` interface) |
 | `push.ts` | Web Push sending, delivery-details validation, payload contract |
 | `helpers/tokens.ts` | Cryptographically random tokens and constant-time secret comparison |
@@ -148,6 +148,13 @@ environment variables in cPanel's application settings before deploying:
 | `BASE_ROUTE` | `deployment.baseRoute` | Same route used by CI, without leading/trailing slashes |
 | `APP_URL` | `deployment.appUrl` | Same hostname/path used by CI, without scheme/trailing slash |
 
+Optional runtime variables:
+
+| Runtime variable | Default | Meaning |
+| --- | --- | --- |
+| `PUSH_SERVICE_HOSTS` | `default` | Comma-separated hosts that client push endpoints may use. `default` expands to the push services of current browsers (`fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com`); add custom services like `default,push.example.com,*.example.org,push.example.net:8443`. `*` disables the restriction. |
+| `TRUST_PROXY` | unset | Express [`trust proxy`](https://expressjs.com/en/guide/behind-proxies.html) setting that determines client addresses for rate limiting: a hop count (`1`) or addresses/subnets (`loopback`, `10.0.0.0/8`). Set it when running behind a reverse proxy. |
+
 Also set `NODE_ENV=production` and, if needed, `PORT` (otherwise 60000).
 The database is reached at `DATABASE_HOST` (default `localhost`) and
 `DATABASE_PORT` (default `3306`). The existing
@@ -170,6 +177,25 @@ runs are serialized and are not cancelled by a newer push during deployment.
 Missing or blank required runtime variables cause startup to fail with the
 variable's name, without printing its value. Server-side secrets are no longer
 substituted into compiled files.
+
+### Abuse protection
+
+- Clients can only be registered with endpoints of the allowed push services
+  (`PUSH_SERVICE_HOSTS`), so the server cannot be used to send requests to
+  arbitrary hosts. Existing clients of hosts that are no longer allowed are kept
+  but not contacted; pushes count them as errors.
+- Requests to push services time out after 30 seconds.
+- Per client address (IPv6: per /64 prefix), at most 10 requests per 15 minutes
+  may fail authentication (HTTP 401) on the channel, subscription, and purge
+  routes, and at most 20 new clients may be registered per hour. Further requests
+  to these routes get HTTP 429 with a `Retry-After` header. The counters are kept
+  in memory and reset on restart.
+- Requests whose client address is loopback (or unknown) are never rate limited,
+  because behind a reverse proxy without `TRUST_PROXY` every request would appear
+  to come from the proxy. The application then logs a warning once. **Verify
+  after deployment** whether this warning appears; if it does, set `TRUST_PROXY`
+  so that the forwarded client address is used. Only trust proxies that
+  overwrite `X-Forwarded-For`; otherwise clients can choose their address.
 
 ### Local checks
 

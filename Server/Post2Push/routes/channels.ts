@@ -6,8 +6,8 @@ import { DatabaseError, WriteResult } from '../database';
 import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, nonEmpty, optionalString, requiredString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken, secretsEqual } from '../helpers/tokens';
-import { dispatch, NotificationPayload } from '../push';
-import { authorizeChannelAdministration, publicAssetUrl, removeExpiredClient, requireMaximumLength, RouteDependencies } from './shared';
+import { dispatch, maximumPayloadBytes, NotificationPayload } from '../push';
+import { authorizeChannelAdministration, publicAssetUrl, removeExpiredClient, requireMaximumLength, requireWebUrl, RouteDependencies } from './shared';
 
 const channelNamePattern = /^[0-9a-zA-Z]+$/;
 const defaultTtlMinutes = 3 * 24 * 60;
@@ -65,7 +65,8 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *                   IconUrl:
      *                     type: string
      *                     maxLength: 200
-     *                     description: Image shown in the channel's notifications.
+     *                     pattern: '^https?://'
+     *                     description: Image shown in the channel's notifications (http or https URL).
      *     responses:
      *       '201':
      *         description: Channel created.
@@ -98,6 +99,8 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *           application/json:
      *             schema:
      *               $ref: '#/components/schemas/Error'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      */
@@ -114,6 +117,7 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         requireMaximumLength(subscriptionSecret, 40, 'Maximum supported length for subscription secret is 40 characters');
         const iconUrl = optionalString(body, 'IconUrl');
         requireMaximumLength(iconUrl, 200, 'Maximum supported length for icon URL is 200 characters');
+        requireWebUrl(iconUrl, 'IconUrl');
 
         const pushSecret = generateToken(50);
         try {
@@ -142,7 +146,8 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *       services have responded. The counts only reflect acceptance by the push services, not
      *       delivery to devices. Clients accepted by their push service are marked as active. If a
      *       push service reports HTTP 404 or 410 for a client's endpoint, that client and all of its
-     *       subscriptions are removed; other delivery failures keep the client.
+     *       subscriptions are removed; other delivery failures keep the client. Clients whose endpoint
+     *       host is not allowed (runtime variable `PUSH_SERVICE_HOSTS`) are not contacted and count as errors.
      *     parameters:
      *       - name: name
      *         in: path
@@ -174,7 +179,8 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *                 description: Keeps the notification visible until the user interacts with it. Not supported by all receivers.
      *               ActionUrl:
      *                 type: string
-     *                 description: Adds a "Details" button that opens this URL. Not supported by all receivers.
+     *                 pattern: '^https?://'
+     *                 description: Adds a "Details" button that opens this http or https URL. Not supported by all receivers.
      *               MessageTtl:
      *                 type: number
      *                 exclusiveMinimum: 0
@@ -205,7 +211,10 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *                   type: integer
      *                   description: Notifications rejected by the push services.
      *       '400':
-     *         description: Missing or invalid parameter, or the channel does not exist.
+     *         description: |
+     *           Missing or invalid parameter, the channel does not exist, or the notification exceeds
+     *           the Web Push size limit (3993 bytes of serialized notification, including title, content,
+     *           URLs, and tag).
      *         content:
      *           application/json:
      *             schema:
@@ -214,6 +223,8 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *         $ref: '#/components/responses/Unauthorized'
      *       '406':
      *         $ref: '#/components/responses/NotAcceptable'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      */
@@ -225,6 +236,7 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         const title = requiredString(body, 'MessageTitle', 400, 'Missing MessageTitle');
         const pushSecret = requiredString(body, 'PushSecret', 401, 'Missing PushSecret');
         const actionUrl = nonEmpty(optionalString(body, 'ActionUrl'));
+        requireWebUrl(actionUrl, 'ActionUrl');
         const tag = nonEmpty(optionalString(body, 'MessageTag'));
 
         const [channel] = await database.query<ChannelRow[]>(
@@ -235,12 +247,6 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         if (!secretsEqual(pushSecret, channel.push_secret)) {
             throw new HttpError(401, 'Invalid PushSecret');
         }
-
-        await database.query<WriteResult>(
-            'UPDATE channel SET last_push_timestamp = CURRENT_TIMESTAMP WHERE name = ?', [name]);
-        const receivers = await database.query<ReceiverRow[]>(
-            'SELECT cl.token, cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
-            [name]);
 
         const payload: NotificationPayload = {
             title,
@@ -255,8 +261,18 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
                 { action: 'dismiss', title: 'Schließen', icon: publicAssetUrl(config, 'dismiss.png') }
             ]
         };
-        const result = await dispatch(sendPush, receivers.map(receiver => receiver.delivery_details), payload,
-            { TTL: ttlMinutes(body.MessageTtl) * 60 });
+        if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > maximumPayloadBytes) {
+            throw new HttpError(400, 'Notification exceeds the Web Push size limit of ' + maximumPayloadBytes + ' bytes; shorten its texts or URLs');
+        }
+
+        await database.query<WriteResult>(
+            'UPDATE channel SET last_push_timestamp = CURRENT_TIMESTAMP WHERE name = ?', [name]);
+        const receivers = await database.query<ReceiverRow[]>(
+            'SELECT cl.token, cl.delivery_details FROM client cl INNER JOIN subscription s ON cl.token = s.client_token WHERE s.channel_name = ?',
+            [name]);
+        const result = await dispatch(sendPush, config.pushServiceHosts, receivers.map(receiver => receiver.delivery_details), payload,
+            // The TTL header must be an integer number of seconds.
+            { TTL: Math.ceil(ttlMinutes(body.MessageTtl) * 60) });
 
         // Clients only contact the server when the user interacts with the page, so accepted
         // deliveries are the only activity signal for passive subscribers (see the purge in base.ts).
@@ -332,6 +348,8 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *           application/json:
      *             schema:
      *               $ref: '#/components/schemas/Error'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      */
@@ -378,6 +396,7 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *                   IconUrl:
      *                     type: string
      *                     maxLength: 200
+     *                     pattern: '^https?://'
      *     responses:
      *       '200':
      *         description: Channel updated.
@@ -397,6 +416,8 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
      *               $ref: '#/components/schemas/Error'
      *       '406':
      *         $ref: '#/components/responses/NotAcceptable'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      */
@@ -407,6 +428,7 @@ export function createChannelRouter({ config, database, sendPush }: RouteDepende
         authorizeChannelAdministration(body, config);
         const iconUrl = optionalString(body, 'IconUrl');
         requireMaximumLength(iconUrl, 200, 'Maximum supported length for IconUrl is 200 characters');
+        requireWebUrl(iconUrl, 'IconUrl');
         const subscriptionSecret = optionalString(body, 'SubscriptionSecret');
         requireMaximumLength(subscriptionSecret, 40, 'Maximum supported length for SubscriptionSecret is 40 characters');
 

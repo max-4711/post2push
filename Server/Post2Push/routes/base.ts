@@ -63,6 +63,8 @@ export function createBaseRouter({ config, database }: RouteDependencies): expre
      *               $ref: '#/components/schemas/Message'
      *       '401':
      *         $ref: '#/components/responses/Unauthorized'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      */

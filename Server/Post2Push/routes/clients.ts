@@ -6,16 +6,19 @@ import { DatabaseError, WriteResult } from '../database';
 import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, JsonObject, optionalString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken } from '../helpers/tokens';
-import { isDeliveryDetails } from '../push';
+import { canonicalDeliveryDetails, isAllowedPushEndpoint, isDeliveryDetails } from '../push';
 import { requireMaximumLength, RouteDependencies } from './shared';
 
+/** Capacity of the `client.delivery_details` TEXT column. */
+const maximumDeliveryDetailsBytes = 65535;
+
 interface ClientInput {
-    /** Stored verbatim; its SHA-256 hash enforces one client per delivery endpoint. */
+    /** Serialized canonical delivery details; their SHA-256 hash enforces one client per delivery details. */
     deliveryDetails: string;
     name: string | undefined;
 }
 
-function clientInput(body: JsonObject): ClientInput {
+function clientInput(body: JsonObject, allowedHosts: readonly string[]): ClientInput {
     const deliveryDetails = body.DeliveryDetails;
     if (deliveryDetails === undefined || deliveryDetails === null) {
         throw new HttpError(400, 'Missing DeliveryDetails');
@@ -23,13 +26,19 @@ function clientInput(body: JsonObject): ClientInput {
     if (!isDeliveryDetails(deliveryDetails)) {
         throw new HttpError(400, 'DeliveryDetails must contain an https endpoint and the keys p256dh and auth');
     }
+    if (!isAllowedPushEndpoint(deliveryDetails.endpoint, allowedHosts)) {
+        throw new HttpError(400, 'DeliveryDetails endpoint does not belong to a supported push service');
+    }
     const name = optionalString(body, 'Name');
     requireMaximumLength(name, 50, 'Maximum supported length for Name is 50 characters');
-    // Serialize the original object so stored hashes stay identical to those of existing clients.
-    return { deliveryDetails: JSON.stringify(deliveryDetails), name };
+    const serialized = JSON.stringify(canonicalDeliveryDetails(deliveryDetails));
+    if (Buffer.byteLength(serialized, 'utf8') > maximumDeliveryDetailsBytes) {
+        throw new HttpError(400, 'DeliveryDetails are too large');
+    }
+    return { deliveryDetails: serialized, name };
 }
 
-export function createClientRouter({ database }: RouteDependencies): express.Router {
+export function createClientRouter({ config, database }: RouteDependencies): express.Router {
     const router = express.Router();
 
     router.delete('/', reject(405, 'DELETE not allowed.'));
@@ -65,6 +74,8 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
      *         $ref: '#/components/responses/BadRequest'
      *       '406':
      *         $ref: '#/components/responses/NotAcceptable'
+     *       '429':
+     *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
      *         $ref: '#/components/responses/ServerError'
      * components:
@@ -81,7 +92,7 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
      */
     router.post('/', asyncHandler(async (req, res) => {
         requireJsonContent(req);
-        const { deliveryDetails, name } = clientInput(bodyOf(req));
+        const { deliveryDetails, name } = clientInput(bodyOf(req), config.pushServiceHosts);
         const clientToken = generateToken(45);
 
         try {
@@ -230,7 +241,7 @@ export function createClientRouter({ database }: RouteDependencies): express.Rou
     router.put('/:token', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const token = routeParameter(req, 'token');
-        const { deliveryDetails, name } = clientInput(bodyOf(req));
+        const { deliveryDetails, name } = clientInput(bodyOf(req), config.pushServiceHosts);
 
         let result: WriteResult;
         try {
