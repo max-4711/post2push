@@ -24,14 +24,19 @@
     async function run(action: () => Promise<void>) {
         if (main.inert) return;
         main.inert = true;
+        main.setAttribute('aria-busy', 'true');
+        status.dataset.state = 'loading';
         status.textContent = 'Loading…';
         try {
             await action();
+            status.dataset.state = 'ready';
             status.textContent = 'Ready.';
         } catch (error) {
+            status.dataset.state = 'error';
             status.textContent = error instanceof Error ? error.message : 'Request failed.';
         } finally {
             main.inert = false;
+            main.setAttribute('aria-busy', 'false');
         }
     }
     function on(id: string, event: string, action: () => Promise<void>) {
@@ -72,12 +77,23 @@
     const windowParam = () => 'window=' + encodeURIComponent(select('window').value);
     const channelUrl = () => 'channels/' + encodeURIComponent(channels.value);
     const after = (value: string | null) => value ? '?after=' + encodeURIComponent(value) : '';
+    function node(tag: string, className: string, content: string) {
+        const el = document.createElement(tag);
+        el.className = className;
+        el.textContent = content;
+        return el;
+    }
     async function logs(more = false) {
         const list = element('logs');
         if (!more) list.replaceChildren();
         logCursor = await loadPage('notifications?' + windowParam() + (more && logCursor ? '&before=' + encodeURIComponent(logCursor) : ''), row => {
             const item = document.createElement('li');
-            item.textContent = `${new Date(text(row.time)).toLocaleString()} · ${text(row.channel)} · ${text(row.title)} — ${count(row.accepted)} accepted, ${count(row.errors)} errors`;
+            const heading = node('div', 'log-heading', '');
+            const time = node('time', '', new Date(text(row.time)).toLocaleString());
+            time.setAttribute('datetime', text(row.time));
+            heading.append(node('span', '', text(row.channel)), time);
+            item.append(heading, node('span', 'log-title', text(row.title)),
+                node('p', 'log-outcomes', `${count(row.accepted).toLocaleString()} accepted · ${count(row.errors).toLocaleString()} errors`));
             list.append(item);
         });
         element('log-state').textContent = list.childElementCount ? '' : 'No notifications logged in this window.';
@@ -88,16 +104,24 @@
         element('logs').replaceChildren();
         element('log-state').textContent = '';
         element('summary').textContent = '';
-        const meter = element('acceptance');
-        meter.hidden = true;
+        for (const id of ['push-count', 'accepted-count', 'error-count', 'acceptance-rate']) element(id).textContent = '—';
+        element('accepted-bar').style.width = '0%';
+        element('errors-bar').style.width = '0%';
+        element('outcomes').setAttribute('aria-label', 'Activity not loaded');
         const data = await request('activity?' + windowParam());
-        const accepted = count(data.accepted), errors = count(data.errors), attempts = accepted + errors;
-        const rate = attempts ? `${(accepted / attempts * 100).toFixed(1)}% accepted` : 'no delivery attempts';
-        element('summary').textContent = `${count(data.pushes)} channel pushes · ${accepted} accepted · ${errors} errors · ${rate}`;
-        if (meter instanceof HTMLMeterElement && attempts) {
-            meter.value = accepted / attempts;
-            meter.hidden = false;
-        }
+        const pushes = count(data.pushes), accepted = count(data.accepted), errors = count(data.errors), attempts = accepted + errors;
+        const rate = attempts ? `${(accepted / attempts * 100).toFixed(1)}%` : '—';
+        element('push-count').textContent = pushes.toLocaleString();
+        element('accepted-count').textContent = accepted.toLocaleString();
+        element('error-count').textContent = errors.toLocaleString();
+        element('acceptance-rate').textContent = rate;
+        const description = attempts
+            ? `${accepted.toLocaleString()} accepted · ${errors.toLocaleString()} errors · ${rate} accepted`
+            : 'There were no delivery attempts in this window.';
+        element('summary').textContent = description;
+        element('outcomes').setAttribute('aria-label', description);
+        element('accepted-bar').style.width = `${attempts ? accepted / attempts * 100 : 0}%`;
+        element('errors-bar').style.width = `${attempts ? errors / attempts * 100 : 0}%`;
         if (data.logging === true) await logs();
         else element('log-state').textContent = 'Notification logging is disabled. Aggregate counts do not require it.';
     }
@@ -109,16 +133,22 @@
             const id = text(row.id);
             const label = `${row.name === null ? 'Unnamed client' : text(row.name)} (${id.slice(0, 10)})`;
             const item = document.createElement('li'), remove = document.createElement('button');
+            item.className = 'member-row';
             remove.textContent = 'Remove';
+            remove.className = 'danger';
+            remove.setAttribute('aria-label', 'Remove ' + label);
             remove.addEventListener('click', () => void run(async () => {
                 if (!confirm(`Remove ${label} from ${channels.value}?`)) return;
                 await request(url + '/' + encodeURIComponent(id), 'DELETE');
                 await members();
             }));
-            item.append(label + ' ', remove);
+            const identity = document.createElement('div');
+            identity.append(node('span', '', row.name === null ? 'Unnamed client' : text(row.name)),
+                node('p', 'member-id', 'ID: ' + id.slice(0, 10)));
+            item.append(identity, remove);
             list.append(item);
         });
-        if (!list.childElementCount) list.textContent = 'No memberships.';
+        if (!list.childElementCount) list.append(node('li', 'help', 'No memberships.'));
         element('more-members').hidden = !memberCursor;
     }
     async function selected() {
@@ -126,6 +156,8 @@
         input('secret').value = '';
         input('icon').value = channels.selectedOptions[0]?.dataset.icon ?? '';
         element('delete-channel').hidden = channels.value.toLowerCase() === 'testchannel';
+        element('protected-channel').hidden = channels.value.toLowerCase() !== 'testchannel';
+        element('channel-state').textContent = channels.value ? '' : 'No channels available.';
         if (channels.value) await members();
     }
     async function loadChannels(more = false) {
