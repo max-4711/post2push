@@ -215,6 +215,12 @@ delivery receipts**. Rejected API calls and subscription confirmation messages a
 at minute resolution, even when title logging is off. Recording is best effort: a telemetry write failure is reported in
 the server log, not as a failed push that a sender might retry.
 
+The dashboard follows the browser's light/dark theme and adapts to smaller screens.
+Summary cards and a proportional accepted/error bar show provider outcomes for the
+selected window, not a time series. An empty bar and an undefined acceptance rate
+mean there were no delivery attempts. The chart uses aggregate counts even when
+notification title logging is disabled; no external charting scripts are loaded.
+
 Channel administrators may edit the icon or replace/clear the subscription secret without reading old secrets, remove an
 individual membership, or delete a channel and all its memberships. The dashboard protects `TestChannel` from deletion.
 Removing a membership leaves the client and other channels intact and **does not ban re-subscription**. Replacing a
