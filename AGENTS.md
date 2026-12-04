@@ -90,6 +90,10 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   for channel and confirmation pushes; client PUT re-enables delivery.
   Other failures do not disable delivery. The purge deletes disabled clients
   after 365 days without activity, with FK-cascaded subscription removal.
+- Clients are unique per `endpoint_hash` (SHA-256 of the endpoint). `POST
+  /clients` returns an existing token only if the stored keys match (compared
+  timing-safely), since endpoints are known to the push service; otherwise 409.
+  `delivery_details_hash` remains for conditional disable updates.
 
 ## Browser implementation
 
@@ -128,9 +132,6 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   inactive for all proxied requests.
 - **Proposed, deferred:** store push and subscription secrets hashed
   (requires a migration script for existing installations).
-- Client deduplication hashes the serialized delivery details, not the endpoint:
-  the same endpoint with different keys or `expirationTime` creates another
-  client (duplicate notifications). Uniqueness per endpoint would need a migration.
 - Push responses reveal whether a channel exists (400 before the secret check,
   401 after); channel names are not secret, so this is accepted for now.
 - User-facing notification texts are still German (`Schließen` action, subscription

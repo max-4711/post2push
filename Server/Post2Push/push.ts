@@ -1,4 +1,4 @@
-import { createECDH } from 'crypto';
+import { createECDH, timingSafeEqual } from 'crypto';
 import webpush = require('web-push');
 import AppConfig = require('./config/app.config');
 import { isJsonObject } from './http/validation';
@@ -88,6 +88,25 @@ export function hasValidDeliveryKeys(details: DeliveryDetails): boolean {
     catch {
         return false;
     }
+}
+
+/** Whether stored delivery details use the same encryption keys, proving the caller owns that registration. */
+export function hasSameDeliveryKeys(stored: string, details: DeliveryDetails): boolean {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(stored);
+    }
+    catch {
+        return false;
+    }
+    if (!isDeliveryDetails(parsed)) {
+        return false;
+    }
+    const decoded = (keys: DeliveryDetails['keys']) =>
+        Buffer.concat([decodeBase64Url(keys.p256dh) ?? Buffer.alloc(0), decodeBase64Url(keys.auth) ?? Buffer.alloc(0)]);
+    const expected = decoded(parsed.keys);
+    const provided = decoded(details.keys);
+    return expected.length === 81 && provided.length === 81 && timingSafeEqual(expected, provided);
 }
 
 const deliveryFields = new Set(['endpoint', 'expirationTime', 'keys']);

@@ -15,11 +15,12 @@ CREATE TABLE IF NOT EXISTS `client`
     ( `token`                   CHAR(45)        CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'Unique client token',
       `name`                    VARCHAR(50)     NULL COMMENT 'Optional display name of this client',
       `delivery_details`        TEXT            NOT NULL COMMENT 'JSON object with everything needed to deliver push notifications to the client',
-      `delivery_details_hash`   CHAR(64)        CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'SHA2 hash of delivery_details to enforce uniqueness',
+      `delivery_details_hash`   CHAR(64)        CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'SHA2 hash of delivery_details; guards conditional updates against concurrent changes',
+      `endpoint_hash`           CHAR(64)        CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'SHA2 hash of the push endpoint; one client per endpoint',
       `delivery_disabled`       TINYINT(1)      NOT NULL DEFAULT 0 COMMENT 'Delivery disabled after a push provider reports an expired endpoint; reset on client update',
       `modification_timestamp`  TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Time of the latest activity (registration, update, or accepted push); set explicitly by the application',
       PRIMARY KEY (`token`),
-      CONSTRAINT `uk_client_delivery_details_hash` UNIQUE (`delivery_details_hash`)
+      CONSTRAINT `uk_client_endpoint_hash` UNIQUE (`endpoint_hash`)
     ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4 COMMENT = 'All clients (push notification receivers)';
 
 CREATE TABLE IF NOT EXISTS `subscription`

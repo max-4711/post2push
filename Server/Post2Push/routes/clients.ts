@@ -6,15 +6,18 @@ import { DatabaseError, WriteResult } from '../database';
 import { asyncHandler, HttpError, reject } from '../http/errors';
 import { bodyOf, JsonObject, optionalString, requireJsonContent, routeParameter } from '../http/validation';
 import { generateToken } from '../helpers/tokens';
-import { canonicalDeliveryDetails, hasValidDeliveryKeys, isAllowedPushEndpoint, isDeliveryDetails } from '../push';
+import { canonicalDeliveryDetails, DeliveryDetails, hasSameDeliveryKeys, hasValidDeliveryKeys, isAllowedPushEndpoint, isDeliveryDetails } from '../push';
 import { requireMaximumLength, RouteDependencies } from './shared';
 
 /** Capacity of the `client.delivery_details` TEXT column. */
 const maximumDeliveryDetailsBytes = 65535;
 
 interface ClientInput {
-    /** Serialized canonical delivery details; their SHA-256 hash enforces one client per delivery details. */
+    /** Serialized canonical delivery details. */
     deliveryDetails: string;
+    /** Identifies the client: the SHA-256 hash of the endpoint is unique. */
+    endpoint: string;
+    details: DeliveryDetails;
     name: string | undefined;
 }
 
@@ -38,7 +41,7 @@ function clientInput(body: JsonObject, allowedHosts: readonly string[]): ClientI
     if (Buffer.byteLength(serialized, 'utf8') > maximumDeliveryDetailsBytes) {
         throw new HttpError(400, 'DeliveryDetails are too large');
     }
-    return { deliveryDetails: serialized, name };
+    return { deliveryDetails: serialized, endpoint: deliveryDetails.endpoint, details: deliveryDetails, name };
 }
 
 export function createClientRouter({ config, database }: RouteDependencies): express.Router {
@@ -62,7 +65,9 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
      *             $ref: '#/components/schemas/ClientInput'
      *     responses:
      *       '200':
-     *         description: A client with these delivery details already exists.
+     *         description: |
+     *           A client with this endpoint and the same keys already exists. Its token is returned and its
+     *           delivery details (e.g. `expirationTime`) and activity time are updated; disabled delivery stays disabled.
      *         content:
      *           application/json:
      *             schema:
@@ -77,6 +82,12 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
      *         $ref: '#/components/responses/BadRequest'
      *       '406':
      *         $ref: '#/components/responses/NotAcceptable'
+     *       '409':
+     *         description: A client with this endpoint but different keys exists; create a new push subscription.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               $ref: '#/components/schemas/Error'
      *       '429':
      *         $ref: '#/components/responses/TooManyRequests'
      *       '500':
@@ -95,23 +106,30 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
      */
     router.post('/', asyncHandler(async (req, res) => {
         requireJsonContent(req);
-        const { deliveryDetails, name } = clientInput(bodyOf(req), config.pushServiceHosts);
+        const { deliveryDetails, endpoint, details, name } = clientInput(bodyOf(req), config.pushServiceHosts);
         const clientToken = generateToken(45);
 
         try {
             await database.query<WriteResult>(
-                'INSERT INTO client (token, name, delivery_details, delivery_details_hash) VALUES (?, ?, ?, SHA2(?, 256))',
-                [clientToken, name ?? null, deliveryDetails, deliveryDetails]);
+                'INSERT INTO client (token, name, delivery_details, delivery_details_hash, endpoint_hash) VALUES (?, ?, ?, SHA2(?, 256), SHA2(?, 256))',
+                [clientToken, name ?? null, deliveryDetails, deliveryDetails, endpoint]);
         }
         catch (error) {
             if (!(error instanceof DatabaseError && error.isDuplicateKey)) {
                 throw error;
             }
-            const [existing] = await database.query<{ token: string }[]>(
-                'SELECT token FROM client WHERE delivery_details_hash = SHA2(?, 256)', [deliveryDetails]);
+            const [existing] = await database.query<{ token: string; delivery_details: string }[]>(
+                'SELECT token, delivery_details FROM client WHERE endpoint_hash = SHA2(?, 256)', [endpoint]);
             if (existing === undefined) {
                 throw error;
             }
+            // The endpoint alone is known to the push service; only the keys prove ownership of the registration.
+            if (!hasSameDeliveryKeys(existing.delivery_details, details)) {
+                throw new HttpError(409, 'A client with this endpoint but different keys exists; create a new push subscription.');
+            }
+            await database.query<WriteResult>(
+                'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), modification_timestamp = CURRENT_TIMESTAMP WHERE token = ? AND endpoint_hash = SHA2(?, 256)',
+                [deliveryDetails, deliveryDetails, existing.token, endpoint]);
             res.status(200).json({ Message: 'Client already existing.', ClientToken: existing.token });
             return;
         }
@@ -233,7 +251,7 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
      *       '406':
      *         $ref: '#/components/responses/NotAcceptable'
      *       '409':
-     *         description: The delivery details belong to another client; register a new client instead.
+     *         description: The endpoint belongs to another client; register a new client instead.
      *         content:
      *           application/json:
      *             schema:
@@ -244,17 +262,17 @@ export function createClientRouter({ config, database }: RouteDependencies): exp
     router.put('/:token', asyncHandler(async (req, res) => {
         requireJsonContent(req);
         const token = routeParameter(req, 'token');
-        const { deliveryDetails, name } = clientInput(bodyOf(req), config.pushServiceHosts);
+        const { deliveryDetails, endpoint, name } = clientInput(bodyOf(req), config.pushServiceHosts);
 
         let result: WriteResult;
         try {
             result = name === undefined
                 ? await database.query<WriteResult>(
-                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), delivery_disabled = 0, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
-                    [deliveryDetails, deliveryDetails, token])
+                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), endpoint_hash = SHA2(?, 256), delivery_disabled = 0, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
+                    [deliveryDetails, deliveryDetails, endpoint, token])
                 : await database.query<WriteResult>(
-                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), delivery_disabled = 0, name = ?, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
-                    [deliveryDetails, deliveryDetails, name, token]);
+                    'UPDATE client SET delivery_details = ?, delivery_details_hash = SHA2(?, 256), endpoint_hash = SHA2(?, 256), delivery_disabled = 0, name = ?, modification_timestamp = CURRENT_TIMESTAMP WHERE token = ?',
+                    [deliveryDetails, deliveryDetails, endpoint, name, token]);
         }
         catch (error) {
             if (error instanceof DatabaseError && error.isDuplicateKey) {

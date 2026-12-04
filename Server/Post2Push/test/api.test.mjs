@@ -145,14 +145,13 @@ test('disabled clients are skipped until PUT updates their details without losin
             if (values[0] === 'client-token' && values[1] === stored) disabled = true;
         }
         else if (sql.startsWith('UPDATE client SET delivery_details')) {
-            assert.match(sql, /delivery_disabled = 0/);
             stored = values[0];
-            disabled = false;
+            if (sql.includes('delivery_disabled = 0')) disabled = false;
         }
         else if (sql.startsWith('INSERT INTO client')) {
             throw new DatabaseError({ errno: 1062, fatal: false });
         }
-        else if (sql.startsWith('SELECT token FROM client')) return [{ token: 'client-token' }];
+        else if (sql.startsWith('SELECT token, delivery_details FROM client')) return [{ token: 'client-token', delivery_details: stored }];
         else if (sql.startsWith('SELECT token FROM subscription')) return [{ token: 'subscription-token' }];
         else if (!sql.startsWith('UPDATE')) throw new Error('Unexpected query: ' + sql);
         return { affectedRows: 1 };
@@ -244,16 +243,59 @@ test('JSON requests with a charset parameter are accepted; other types and inval
     assert.equal((await request('POST', '/clients', { DeliveryDetails: { endpoint: 'http://internal/' } })).status, 400);
 });
 
-test('duplicate client registration returns the existing token for identical delivery details', async t => {
-    const { queries, request } = await startApp(t, sql => {
+test('registering a known endpoint with the same keys returns the existing client and updates its details', async t => {
+    let stored = JSON.stringify({ ...deliveryDetails, keys: { p256dh: p256dh + '=', auth } });
+    const { queries, request } = await startApp(t, (sql, values) => {
         if (sql.startsWith('INSERT')) throw new DatabaseError({ errno: 1062, fatal: false });
-        return [{ token: 'existing-token' }];
+        if (sql.startsWith('SELECT token, delivery_details FROM client WHERE endpoint_hash = SHA2(?, 256)')) {
+            assert.deepEqual(values, [deliveryDetails.endpoint]);
+            return [{ token: 'existing-token', delivery_details: stored }];
+        }
+        if (sql.startsWith('UPDATE client SET delivery_details')) {
+            assert.doesNotMatch(sql, /delivery_disabled/);
+            assert.match(sql, /modification_timestamp = CURRENT_TIMESTAMP WHERE token = \? AND endpoint_hash = SHA2\(\?, 256\)/);
+            assert.deepEqual(values.slice(2), ['existing-token', deliveryDetails.endpoint]);
+            stored = values[0];
+            return { affectedRows: 1 };
+        }
+        throw new Error('Unexpected query: ' + sql);
     });
+    const renewed = { ...deliveryDetails, expirationTime: 1700000000000 };
 
-    const response = await request('POST', '/clients', { DeliveryDetails: deliveryDetails });
+    const response = await request('POST', '/clients', { DeliveryDetails: renewed });
 
     assert.deepEqual(response, { status: 200, body: { Message: 'Client already existing.', ClientToken: 'existing-token' } });
-    assert.equal(queries[1].values[0], JSON.stringify(deliveryDetails));
+    assert.equal(stored, JSON.stringify(renewed));
+    assert.match(queries[0].sql, /endpoint_hash\) VALUES \(\?, \?, \?, SHA2\(\?, 256\), SHA2\(\?, 256\)\)$/);
+    assert.equal(queries[0].values[4], deliveryDetails.endpoint);
+});
+
+test('registering a known endpoint with different keys is rejected without revealing or changing the client', async t => {
+    const stored = JSON.stringify(deliveryDetails);
+    const { queries, request } = await startApp(t, sql => {
+        if (sql.startsWith('INSERT')) throw new DatabaseError({ errno: 1062, fatal: false });
+        if (sql.startsWith('SELECT token, delivery_details FROM client')) return [{ token: 'existing-token', delivery_details: stored }];
+        throw new Error('Unexpected query: ' + sql);
+    });
+    const otherKeys = [{ p256dh: createECDH('prime256v1').generateKeys('base64url'), auth }, { p256dh, auth: randomBytes(16).toString('base64url') }];
+
+    for (const keys of otherKeys) {
+        const response = await request('POST', '/clients', { DeliveryDetails: { ...deliveryDetails, keys } });
+        assert.equal(response.status, 409);
+        assert.doesNotMatch(JSON.stringify(response.body), /existing-token/);
+    }
+    assert.equal(queries.some(q => q.sql.startsWith('UPDATE')), false);
+});
+
+test('client updates store the endpoint hash and report endpoints of other clients as conflicts', async t => {
+    const { queries, request } = await startApp(t, sql => {
+        if (sql.startsWith('UPDATE client SET delivery_details')) throw new DatabaseError({ errno: 1062, fatal: false });
+        throw new Error('Unexpected query: ' + sql);
+    });
+
+    assert.equal((await request('PUT', '/clients/token', { DeliveryDetails: deliveryDetails })).status, 409);
+    assert.match(queries[0].sql, /endpoint_hash = SHA2\(\?, 256\)/);
+    assert.equal(queries[0].values[2], deliveryDetails.endpoint);
 });
 
 test('database failures and unknown routes return JSON errors without internal details', async t => {
