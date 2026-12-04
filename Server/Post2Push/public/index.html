@@ -1,153 +1,20 @@
-﻿<!DOCTYPE html>
-
-<html xmlns="http://www.w3.org/1999/xhtml">
+<!DOCTYPE html>
+<html lang="en">
 <head>
-    <meta charset="utf-8" />
-    <title>post2push - Client subscription helper</title>
-    <link rel="manifest" href="https://PIPELINE_INSERT_APP_URL/public/manifest.json" />
-    <link rel="stylesheet" href="https://maxcdn.bootstrapcdn.com/bootstrap/4.0.0/css/bootstrap.min.css" integrity="sha384-Gn5384xqQ1aoWXA+058RXPxPg6fy4IWvTNh0E263XmFcJlSAwiGgFAW/dAiS6JXm" crossorigin="anonymous">    
-    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-    <style>
-        .glyphicon-refresh-animate {
-            -animation: spin .7s infinite linear;
-            -webkit-animation: spin2 .7s infinite linear;
-        }
-
-        @-webkit-keyframes spin2 {
-            from {
-                -webkit-transform: rotate(0deg);
-            }
-
-            to {
-                -webkit-transform: rotate(360deg);
-            }
-        }
-
-        @keyframes spin {
-            from {
-                transform: scale(1) rotate(0deg);
-            }
-
-            to {
-                transform: scale(1) rotate(360deg);
-            }
-        }
-    </style>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#137568">
+    <meta name="referrer" content="no-referrer">
+    <title>Post2Push</title>
+    <link rel="manifest" href="./manifest.json">
+    <link rel="icon" href="./icon_128.png">
+    <link rel="apple-touch-icon" href="./icon_256.png">
+    <link rel="stylesheet" href="./client.css">
+    <script src="./shared.js" defer></script>
+    <script src="./client.js" defer></script>
 </head>
-<body>
-    <div id="outer" style="margin-top: 10px; margin-bottom: 10px; margin-right: 20px; margin-left: 20px;">
-        <p align="center"><button class="btn btn-sm btn-warning" id="apiupdatespinner"><span class="glyphicon glyphicon-refresh glyphicon-refresh-animate"></span> Waiting for user interaction to begin initialization...</button></p>
-        <br />
-        This webpage is a tool to subscribe to channels and create new ones. Not all functionality of the post2push api is supported.<br />
-        Please visit the <a href="https://PIPELINE_INSERT_APP_URL/public/api/">api reference</a> for further information.<br /><br />
-
-        <div class="alert alert-primary" role="alert" id="nopushsupportwarning">
-            Please accept, if your browser asks for your approval to receive push notifications from this site.<br /> If it doesn't ask, please update to a newer one supporting the 'VAPID' standard. Upon successfully subscribing, you will receive a confirmation via push notification. You also have to visit this site via https and not while using incognito mode.
-        </div>
-
-        <label for="basic-url">Subscribe to push channel</label>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Channel name:</span>
-            </div>
-            <input type="text" class="form-control" id="subscribe_channelnameinput" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Channel subscription secret (if needed):</span>
-            </div>
-            <input type="text" class="form-control" id="subscribe_channelsubscriptionsecret" aria-describedby="basic-addon3">
-        </div>
-        <button type="button" class="btn btn-primary" onclick="subscribechannel()" id="subscribebutton">Subscribe</button><br />
-        <br />
-
-        <div class="alert alert-success" role="alert" id="subscribe_feedbackalert" hidden="hidden">
-            Waiting for API response...
-        </div>
-
-        <br />
-        <hr />
-        <br />
-
-        <label for="basic-url">Create new push channel</label>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Channel name:</span>
-            </div>
-            <input type="text" class="form-control" id="create_channelnameinput" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Channel subscription secret (if desired):</span>
-            </div>
-            <input type="text" class="form-control" id="create_channelsubscriptionsecret" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Notification icon URI:</span>
-            </div>
-            <input type="text" class="form-control" id="create_notificationiconuri" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Channel creation secret:</span>
-            </div>
-            <input type="text" class="form-control" id="create_channelcreationsecret" aria-describedby="basic-addon3">
-        </div>
-        <button type="button" class="btn btn-primary" onclick="createchannel()" id="createchannelbutton">Create</button><br />
-        <br />
-
-        <div class="alert alert-success" role="alert" id="create_feedbackalert" hidden="hidden">
-            Waiting for API response...
-        </div>
-
-        <br />
-        <hr />
-        <br />
-
-        <label for="basic-url">Post into a channel</label>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Channel name:</span>
-            </div>
-            <input type="text" class="form-control" id="post_channelnameinput" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Channel pushing secret:</span>
-            </div>
-            <input type="text" class="form-control" id="post_channelpushsecret" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Message title:</span>
-            </div>
-            <input type="text" class="form-control" id="post_messagetitle" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Message content:</span>
-            </div>
-            <input type="text" class="form-control" id="post_messagecontent" aria-describedby="basic-addon3">
-        </div>
-        <div class="input-group mb-3">
-            <div class="input-group-prepend">
-                <span class="input-group-text" id="basic-addon3">Message link (optional):</span>
-            </div>
-            <input type="text" class="form-control" id="post_messagelink" aria-describedby="basic-addon3">
-        </div>
-        <div class="form-check">
-            <input type="checkbox" class="form-check-input" id="post_ispersistent">
-            <label class="form-check-label" for="exampleCheck1">Sticky notification</label>
-        </div>
-        <button type="button" class="btn btn-primary" onclick="posttochannel()" id="posttochannelbutton">Post</button><br />
-        <br />
-
-        <div class="alert alert-success" role="alert" id="post_feedbackalert" hidden="hidden">
-            Waiting for API response...
-        </div>
-    </div>
-
-    <script type="application/javascript" src="https://PIPELINE_INSERT_APP_URL/public/client.js"></script>
+<body data-tools="true">
+    <div id="app"></div>
+    <noscript>Post2Push requires JavaScript. / Post2Push benötigt JavaScript.</noscript>
 </body>
 </html>

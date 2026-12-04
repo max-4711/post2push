@@ -17,15 +17,17 @@ channel's push API. MySQL stores channels, clients, and subscriptions.
 | `push.ts` | Web Push sending, delivery-details validation, payload contract |
 | `helpers/tokens.ts` | Cryptographically random tokens and constant-time secret comparison |
 | `config/` | Runtime configuration from environment variables |
-| `public/` | Browser pages, JavaScript client, service worker, and assets |
+| `browser/` | Strict TypeScript browser client, service worker, and shared storage/API helpers |
+| `public/` | Browser pages, stylesheet, manifest, and assets |
 | `scripts/` | Deployment packaging, OpenAPI generation, and configuration/deployment tests |
 | `test/` | API and API-documentation tests against a fake database and push sender |
 | `Dockerfile` | Container image of the application |
 | `../../docker-compose.yml` | Local environment: application plus MariaDB |
 | `../../Database/init.sql` | Idempotent schema initialization SQL |
 
-Backend application sources are strict TypeScript; browser scripts, tests, and
-Node tooling scripts are currently JavaScript. Compiled backend output goes into `dist`.
+Backend and browser application sources are strict TypeScript; tests and Node
+tooling scripts are JavaScript. Compiled output goes into `dist`; browser scripts
+are generated in `dist/public`, not edited in `public`.
 Contributor guidance and modernization findings are in
 [`../../AGENTS.md`](../../AGENTS.md).
 
@@ -33,6 +35,90 @@ Contributor guidance and modernization findings are in
 safe to run against an existing installation; it does not migrate existing tables.
 Fresh installations store tokens and secrets with a binary (case-sensitive) ASCII
 collation and text as `utf8mb4`.
+
+## Browser receiver and subscription helper
+
+Open `/<BASE_ROUTE>/public/subscribe.html` for the receiver, or
+`/<BASE_ROUTE>/public/index.html` for the same receiver with additional channel
+creation and push tools. The UI selects German or English using the browser's
+preferred languages (English is the fallback), and follows its light/dark theme.
+No external UI libraries, fonts, or CDN scripts are loaded.
+
+Notifications received by the updated service worker are saved in IndexedDB on
+this device, including their original message and action links. The inbox keeps
+each delivery separately, even when the OS replaces notifications with the same
+tag. Retention is **24 hours from receipt**, not the sender's timestamp. Expired
+entries are removed on receipt, on opening/resuming the receiver, and every 30
+seconds while it is visible. Browsers suspend background work, so exact deletion
+at a deadline while the app is closed cannot be guaranteed. History is neither
+uploaded nor synchronized; clearing site data removes it. Previously received
+notifications cannot be imported from the OS.
+
+Use **Clear all** or an entry's remove button to delete history. Entries with a
+URL have a clickable title and action links, opening in a new tab/window without
+exposing this page as the opener. An OS notification click opens its first URL
+action if present, otherwise the receiver; its Close action only dismisses the
+OS notification. The inbox provides the same links when a platform opens the app
+instead of honoring an OS notification action. Clearing history does not dismiss
+OS notifications or cancel subscriptions.
+
+After a successful subscription, the receiver saves the channel name,
+subscription secret, and optional logo locally. **Re-subscribe to all** (or the
+button for one channel) reads the current browser push subscription, updates the
+client's delivery details, and requests each channel subscription again. A
+missing client is re-registered; a delivery-details conflict resolves through
+the existing client-registration API. Existing subscriptions return their tokens;
+deleted ones are recreated. Each channel's result is handled separately so a
+failed channel does not stop the others. An accepted API request is not proof of
+delivery: look for the server's confirmation push in the inbox/OS notifications.
+Server-generated confirmation text remains German.
+
+Existing service-worker scope, manifest ID/start URL, VAPID key, and push
+registrations are preserved. The legacy `SubscriptionsCookie` array is imported
+without changing its client-first token order. Tokens are now also kept in local
+storage; the cookie is maintained when the list fits its size limit. Old cookies
+contain no channel names or secrets: existing subscriptions continue working, but
+their details must be entered successfully once to enable re-subscription.
+**Forget** removes only the remembered channel and secret; it does not unsubscribe.
+
+Remembered secrets and tokens are readable by anyone with access to this
+browser's site storage. Do not use this feature on shared/untrusted devices.
+Private browsing, storage eviction, clearing site data, or a different browser/
+Home Screen app may mean different or missing local state.
+
+Push setup only runs after a Subscribe/Re-subscribe click. Opening the page,
+creating a channel, generating a link, and sending a message do not request
+notification permission. HTTPS and a Web Push-capable browser are required. On
+iPhone/iPad, add the receiver to the Home Screen and launch it there before
+subscribing. Actual delivery and platform-specific behavior must be checked on
+the intended devices.
+
+### One-click subscription links
+
+The receiver's **Create subscription link** button constructs a link from the
+entered channel name, subscription secret, and optional logo URL without
+subscribing. You can also construct one yourself:
+
+```text
+https://push.example.com/post2push/public/subscribe.html#channel=News&secret=subscription-secret&icon=https%3A%2F%2Fexample.com%2Flogo.png
+```
+
+Use `URLSearchParams` (or equivalent URL encoding) for parameter values.
+`channel` is required; `secret` and `icon` are optional. Only http(s) logo/action
+URLs without embedded credentials are used. Logos in invitations are supplied
+by the link author, not verified against the channel; omitting `icon` uses the
+Post2Push logo because the API has no channel-metadata read endpoint.
+
+Opening an invitation shows the channel name/logo and a Subscribe button; it
+never subscribes automatically. On success the full receiver is shown. The same
+parameters are supported on `index.html`. Legacy
+`subscribe.html?channel=News&secret=...` links still work, but **prefer the
+fragment (`#`) format**: fragments are not sent in HTTP requests/server logs.
+If both formats contain a channel, the fragment takes precedence. Recognized
+invitation parameters are removed from the visible URL after loading, but this
+does not erase copies in browser history, messages, or earlier server logs.
+Share these links only with intended subscribers: they contain the subscription
+secret, not a push or channel-creation secret.
 
 ## API documentation
 
@@ -209,7 +295,9 @@ npm test
 
 The tests cover runtime configuration, public-file packaging, mocked SSH
 deployment, the HTTP API against a fake database and push sender, and the
-generated API documentation (validity and agreement with the registered routes).
+generated API documentation (validity and agreement with the registered routes),
+plus the browser UI, registration recovery, service-worker events, safe action
+links, and history expiry/deletion using jsdom and fake IndexedDB.
 They do not exercise a real database or actual Web Push delivery; use the Docker
 environment for that. `npm test` uses compiled configuration modules, so build first.
 There is currently no lint script.
