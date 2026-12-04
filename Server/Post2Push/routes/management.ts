@@ -139,7 +139,7 @@ export function createManagementRouter({ database, activity, config }: RouteDepe
      *   get:
      *     tags: [Management]
      *     security: [{adminSession: []}]
-     *     summary: List channels without reading credentials
+     *     summary: List channels without reading credentials (see the credentials operation)
      *     parameters:
      *       - { name: after, in: query, schema: { type: string }, description: Exclusive channel-name cursor. }
      *     responses:
@@ -150,6 +150,35 @@ export function createManagementRouter({ database, activity, config }: RouteDepe
         const rows = await database.query<{ name: string; icon: string | null }[]>(
             'SELECT name, icon_url AS icon FROM channel WHERE name > ? ORDER BY name LIMIT 51', [after ?? '']);
         res.json(page(rows, row => row.name));
+    }));
+
+    /**
+     * @openapi
+     * /manage/channels/{name}/credentials:
+     *   get:
+     *     tags: [Management]
+     *     security: [{adminSession: []}]
+     *     summary: Reveal the channel's push secret and subscription secret on explicit request
+     *     parameters: [{$ref: '#/components/parameters/AdminChannel'}]
+     *     responses:
+     *       '200':
+     *         description: Channel credentials. SubscriptionSecret is null when anyone may subscribe.
+     *         content:
+     *           application/json:
+     *             schema:
+     *               type: object
+     *               required: [PushSecret, SubscriptionSecret]
+     *               properties:
+     *                 PushSecret: { type: string }
+     *                 SubscriptionSecret: { type: [string, 'null'] }
+     *       '404': { description: Channel not found. }
+     */
+    router.get('/channels/:name/credentials', asyncHandler(async (req, res) => {
+        const rows = await database.query<{ push: string; subscription: string | null }[]>(
+            'SELECT push_secret AS push, subscription_secret AS subscription FROM channel WHERE name = ?', [routeParameter(req, 'name')]);
+        const row = rows[0];
+        if (!row) throw new HttpError(404, 'Channel not found');
+        res.json({ PushSecret: row.push, SubscriptionSecret: row.subscription });
     }));
 
     /**

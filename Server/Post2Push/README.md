@@ -221,7 +221,9 @@ selected window, not a time series. An empty bar and an undefined acceptance rat
 mean there were no delivery attempts. The chart uses aggregate counts even when
 notification title logging is disabled; no external charting scripts are loaded.
 
-Channel administrators may edit the icon or replace/clear the subscription secret without reading old secrets, remove an
+Channel administrators may reveal a channel's push secret and subscription secret on explicit request (**Show
+credentials**; they are not part of the channel list and are hidden again when switching channels), edit the icon or
+replace/clear the subscription secret, remove an
 individual membership, or delete a channel and all its memberships. The dashboard protects `TestChannel` from deletion.
 Removing a membership leaves the client and other channels intact and **does not ban re-subscription**. Replacing a
 subscription secret affects future subscriptions, not existing ones. Clearing it opens the channel to new subscribers.

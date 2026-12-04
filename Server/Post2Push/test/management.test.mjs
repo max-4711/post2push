@@ -36,7 +36,8 @@ test('management assets, login, APIs and exporter are absent by default', async 
 test('management session guards assets, reads and writes without wildcard CORS or caching', async t => {
     const { request, calls } = await start(t, true);
     for (const [path, method] of [['/', 'GET'], ['/ui.js', 'GET'], ['/activity', 'GET'], ['/notifications', 'GET'],
-        ['/channels', 'GET'], ['/channels/news', 'PATCH'], ['/channels/news', 'DELETE'], ['/channels/news/members', 'GET'],
+        ['/channels', 'GET'], ['/channels/news', 'PATCH'], ['/channels/news', 'DELETE'], ['/channels/news/credentials', 'GET'],
+        ['/channels/news/members', 'GET'],
         ['/channels/news/members/id', 'DELETE'], ['/logout', 'POST']]) {
         const response = await request('/manage' + path, method);
         assert.equal(response.status, 401, path);
@@ -73,6 +74,19 @@ test('channel pagination uses an exclusive cursor, without selecting secrets', a
     assert(calls.every(([sql]) => !sql.includes('secret') && !sql.includes('*')));
 });
 
+test('credentials are revealed only for one requested channel', async t => {
+    const { request, calls } = await start(t, true, (sql, args) => {
+        assert.equal(sql, 'SELECT push_secret AS push, subscription_secret AS subscription FROM channel WHERE name = ?');
+        return args[0] === 'News' ? [{ push: 'p'.repeat(50), subscription: null }] : [];
+    });
+    const found = await request('/manage/channels/News/credentials', 'GET', undefined, true);
+    assert.equal(found.status, 200);
+    assert.equal(found.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await found.json(), { PushSecret: 'p'.repeat(50), SubscriptionSecret: null });
+    assert.equal((await request('/manage/channels/unknown/credentials', 'GET', undefined, true)).status, 404);
+    assert.equal(calls.length, 2);
+});
+
 test('dashboard deletion protects the test channel and leaves client records intact', async t => {
     const { request, calls } = await start(t, true, (sql, args) => {
         assert.match(sql, /^DELETE FROM channel WHERE name = \? AND name <> 'TestChannel'$/);
@@ -94,6 +108,7 @@ test('dashboard renders titles as text, distinguishes zero attempts, and explici
         window.fetch = async (url, opts) => {
             calls.push([url, opts.method]);
             const body = url === 'channels' ? { rows: [{ name: 'News', icon: null }], next: null }
+                : url.endsWith('/credentials') ? { PushSecret: '<b>push</b>', SubscriptionSecret: null }
                 : url.includes('/members') ? { rows: [], next: null }
                 : url.startsWith('activity?') ? { pushes: 1, accepted: 0, errors: 0, logging: true }
                 : { rows: [{ title, channel: 'News', time: '2026-01-01T00:00:00Z', accepted: 0, errors: 0 }], next: null };
@@ -105,6 +120,17 @@ test('dashboard renders titles as text, distinguishes zero attempts, and explici
         assert.match(el('summary').textContent, /no delivery attempts/);
         assert(el('logs').textContent.includes(title));
         assert.equal(el('logs').querySelector('img'), null);
+        assert(el('credentials').hidden);
+        assert(!calls.some(([url]) => url.endsWith('/credentials')));
+        el('show-credentials').click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert(!el('credentials').hidden);
+        assert.equal(el('push-secret').textContent, '<b>push</b>');
+        assert.match(el('subscription-secret').textContent, /anyone may subscribe/);
+        el('hide-credentials').click();
+        await new Promise(resolve => setImmediate(resolve));
+        assert(el('credentials').hidden);
+        assert.equal(el('push-secret').textContent, '');
         window.prompt = () => 'different';
         el('delete-channel').click();
         await new Promise(resolve => setImmediate(resolve));
