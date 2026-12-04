@@ -86,6 +86,9 @@ jobs:
           VAPID_PUBLIC_KEY: ci
           VAPID_PRIVATE_KEY: ci
           VAPID_CONTACT_INFO: ci@example.com
+      - run: docker compose -f .devcontainer/docker-compose.yml config --quiet
+        env:
+          DATABASE_PASSWORD: ci
 
   publish:
     name: Publish container and GitHub Release
@@ -96,6 +99,7 @@ jobs:
     permissions:
       contents: write
       packages: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -135,7 +139,7 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker push "$image:$RELEASE_VERSION"
           docker push "$image:latest"
-      - name: Publish release with generated change notes
+      - name: Publish release with master pull request notes
         run: node .github/scripts/release.mjs publish
         env:
           GH_TOKEN: ${{ github.token }}

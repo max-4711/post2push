@@ -320,6 +320,46 @@ at startup. The application serves plain HTTP; browser pages and clients call
 front of the container. The application also supports MySQL 8, including its
 default `caching_sha2_password` authentication.
 
+## Development container
+
+With Docker and the VS Code Dev Containers extension installed:
+
+1. Copy `.env.example` to `.devcontainer/.env` and set `DATABASE_PASSWORD` to a
+   local password. This file is ignored by Git. Optionally set `DATABASE_NAME`
+   and `DATABASE_USER`; both default to `post2push`.
+2. For a linked Git worktree with an absolute Git path (the default) on Linux,
+   WSL, or macOS, set
+   `DEVCONTAINER_GIT_DIR` in `.devcontainer/.env` to the absolute path printed by
+   `git rev-parse --path-format=absolute --git-common-dir`. This mounts the shared
+   Git metadata so Git works in the container. Relative-path worktrees need
+   additional mapping; for Windows, use an absolute-path worktree in WSL.
+3. Open the repository in VS Code and select **Dev Containers: Reopen in Container**.
+   The container uses Node 26, installs dependencies with `npm ci`, and starts
+   MariaDB 11.4 with `Database/init.sql`. Its database is not exposed to the host
+   and its project-specific volume persists across container rebuilds, separately
+   from the regular Docker environment. Database initialization happens only
+   when that volume is new; changing credentials later does not update the database.
+4. From `Server/Post2Push` in the container, build and test with:
+
+   ```sh
+   npm run build
+   npm test
+   ```
+
+To run the broker, generate development VAPID keys with
+`npx web-push generate-vapid-keys` and fill them and `CHANNEL_CREATION_SECRET` in
+`.devcontainer/.env`. Then, from `Server/Post2Push`:
+
+```sh
+node --env-file=../../.devcontainer/.env scripts/package.mjs
+node --env-file=../../.devcontainer/.env dist/app.js
+```
+
+Port 60000 is forwarded by the editor. The container supplies the database
+connection settings; changing them requires recreating the container. The API is
+available over HTTP at `http://localhost:60000/post2push/`; browser subscription
+still requires the TLS reverse proxy described above.
+
 ## Branching model
 
 - Work happens on feature branches created from `master`; changes reach `master`
@@ -355,10 +395,13 @@ After the build, tests, and Docker checks succeed on a push to `release`, CI:
 
 - Reserves a lightweight `vMAJOR.MINOR.PATCH` tag pointing to the exact release commit.
 - Publishes `ghcr.io/<owner>/<repository>:MAJOR.MINOR.PATCH` and `:latest`
-  (Linux amd64). Package metadata and the generated API reference carry the release version.
-- Publishes a GitHub Release with GitHub-generated notes since the preceding
-  stable version tag, including merged pull requests, contributors, and a comparison link.
-  Without a preceding tag, GitHub generates the initial release notes.
+  (Linux amd64). Package metadata and the management dashboard carry the release version.
+- Publishes a GitHub Release listing the pull requests merged into `master` since
+  the preceding stable release, with authors and a release-tag comparison link.
+  The `master` to `release` promotion PR is excluded. Notes use the master commit
+  recorded by each merged promotion PR, including squash/rebase promotions, not
+  the current tip of `master`. Commits without a merged master PR are listed
+  separately. The first release includes the promoted snapshot's full history.
 
 Image and GitHub Release publication run **independently of production deployment**:
 deployment failure or environment approval does not block publication. A published
@@ -377,7 +420,8 @@ Do not delete or move release tags; they are the patch counter.
 1. Enable GitHub Actions in the repository's **Settings > Actions > General**.
    If your action allowlist is restricted, allow `actions/checkout`,
    `actions/setup-node`, and `actions/upload-artifact`. Publication uses the
-   built-in `GITHUB_TOKEN` with job-scoped `contents: write` and `packages: write`;
+   built-in `GITHUB_TOKEN` with job-scoped `contents: write`, `packages: write`,
+   and `pull-requests: read`;
    no personal access token is required. Repository/organization policies and
    tag rules must permit the workflow to create `v*` tags and releases.
    After the first image publication, set its GHCR package visibility to

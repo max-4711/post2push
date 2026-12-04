@@ -64,6 +64,8 @@ test('server configuration loads runtime secrets literally and fails on missing 
     const original = { ...process.env };
     try {
         Object.assign(process.env, environment);
+        delete process.env.DATABASE_HOST;
+        delete process.env.DATABASE_PORT;
         assert.equal(new AppConfig().channelcreationsecret, environment.CHANNEL_CREATION_SECRET);
         assert.equal(new AppConfig().baseRoute, '/notifications');
         assert.equal(new AppConfig().vapidContactInfo, 'mailto:admin@example.com');

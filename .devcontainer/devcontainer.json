@@ -1,0 +1,16 @@
+{
+  "name": "Post2Push",
+  "dockerComposeFile": "docker-compose.yml",
+  "service": "workspace",
+  "runServices": ["workspace", "db"],
+  "workspaceFolder": "/workspaces/post2push",
+  "remoteUser": "node",
+  "postCreateCommand": ["npm", "ci", "--prefix", "Server/Post2Push"],
+  "forwardPorts": [60000],
+  "portsAttributes": {
+    "60000": {
+      "label": "Post2Push"
+    }
+  },
+  "shutdownAction": "stopCompose"
+}

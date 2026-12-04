@@ -36,6 +36,69 @@ export function planRelease(packageVersion, tags, commit) {
     return { version, tag: `v${version}`, previousTag: previous?.name ?? '' };
 }
 
+async function listPages(api, path, select = value => value) {
+    const items = [];
+    for (let page = 1; ; page++) {
+        const result = select(await api(`${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`));
+        if (!Array.isArray(result)) throw new Error(`Invalid GitHub list response for ${path}.`);
+        items.push(...result);
+        if (result.length < 100) return items;
+    }
+}
+
+export async function generateReleaseNotes(plan, repository, commit, api) {
+    const associatedPulls = sha => listPages(api, `commits/${sha}/pulls`);
+    const masterSnapshot = async ref => {
+        const sha = /^[a-f0-9]{40}$/.test(ref) ? ref : (await api(`commits/${ref}`)).sha;
+        if (typeof sha !== 'string' || !/^[a-f0-9]{40}$/.test(sha)) {
+            throw new Error(`Invalid GitHub commit for ${ref}.`);
+        }
+        const pulls = await associatedPulls(sha);
+        const promotion = pulls.find(pull => pull.merged_at && pull.merge_commit_sha === sha &&
+            pull.base.ref === 'release' && pull.head.ref === 'master' &&
+            pull.head.repo?.full_name === repository);
+        const snapshot = promotion ? promotion.head.sha : sha;
+        if (typeof snapshot !== 'string' || !/^[a-f0-9]{40}$/.test(snapshot)) {
+            throw new Error(`Invalid GitHub master snapshot for ${ref}.`);
+        }
+        return snapshot;
+    };
+    const head = await masterSnapshot(commit);
+    const base = plan.previousTag ? await masterSnapshot(plan.previousTag) : undefined;
+    const commits = base
+        ? await listPages(api, `compare/${base}...${head}`, comparison => {
+            if (!['ahead', 'identical'].includes(comparison.status)) {
+                throw new Error('The promoted master snapshot is not descended from the previous release.');
+            }
+            return comparison.commits;
+        })
+        : await listPages(api, `commits?sha=${head}`);
+    const pulls = new Map();
+    const directCommits = [];
+    for (const entry of commits) {
+        const merged = (await associatedPulls(entry.sha)).filter(pull =>
+            pull.merged_at && pull.base.ref === 'master' && pull.base.repo.full_name === repository);
+        for (const pull of merged) pulls.set(pull.number, pull);
+        if (merged.length === 0) directCommits.push(entry);
+    }
+    const singleLine = text => text.split(/\r?\n/)[0];
+    const lines = ['## What\'s Changed', ''];
+    for (const pull of [...pulls.values()].sort((left, right) => left.number - right.number)) {
+        lines.push(`* ${singleLine(pull.title)} by @${pull.user.login} in https://github.com/${repository}/pull/${pull.number}`);
+    }
+    if (directCommits.length) {
+        lines.push('', '### Other commits', '');
+        for (const entry of directCommits) {
+            lines.push(`* ${singleLine(entry.commit.message)} (${entry.sha.slice(0, 7)})`);
+        }
+    }
+    if (!pulls.size && !directCommits.length) lines.push('No new changes on master.');
+    if (plan.previousTag) {
+        lines.push('', `**Full Changelog**: https://github.com/${repository}/compare/${plan.previousTag}...${plan.tag}`);
+    }
+    return lines.join('\n');
+}
+
 export async function publishRelease(plan, repository, commit, token, request = fetch) {
     if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository) || !/^[a-f0-9]{40}$/.test(commit) || !token) {
         throw new Error('Missing or invalid GitHub repository, commit, or token.');
@@ -59,16 +122,12 @@ export async function publishRelease(plan, repository, commit, token, request = 
     const path = `releases/tags/${plan.tag}`;
     const existing = await api(path, 'GET', undefined, true);
     if (existing && !existing.draft) return;
-    const notes = await api('releases/generate-notes', 'POST', {
-        tag_name: plan.tag,
-        target_commitish: commit,
-        ...(plan.previousTag ? { previous_tag_name: plan.previousTag } : {})
-    });
+    const notes = await generateReleaseNotes(plan, repository, commit, api);
     const body = {
         tag_name: plan.tag,
         target_commitish: commit,
         name: plan.tag,
-        body: notes.body,
+        body: notes,
         draft: false,
         prerelease: false,
         make_latest: 'true'
