@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '26'
       - name: Select or reuse the version for this commit
         id: release
         if: github.ref == 'refs/heads/release' && github.event_name != 'pull_request'
@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: Server/Post2Push/package-lock.json
       - run: npm ci
@@ -103,7 +103,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '26'
       - name: Refuse a stale retry before publishing any image
         run: node .github/scripts/release.mjs verify
         env:
@@ -157,7 +157,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: '24'
+          node-version: '26'
           cache: npm
           cache-dependency-path: Server/Post2Push/package-lock.json
       - run: npm ci

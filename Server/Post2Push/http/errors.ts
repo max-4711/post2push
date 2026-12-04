@@ -11,7 +11,7 @@ export class HttpError extends Error {
 
 type AsyncRequestHandler = (req: Request, res: Response) => Promise<void>;
 
-/** Forwards rejected handler promises to Express's error handling (Express 4 does not do this). */
+/** Adapts an async `(req, res)` handler and forwards its rejection to Express's error handling. */
 export function asyncHandler(handler: AsyncRequestHandler): RequestHandler {
     return (req, res, next) => {
         handler(req, res).catch(next);
