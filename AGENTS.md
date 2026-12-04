@@ -136,6 +136,10 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 - Release-version changes are applied to package metadata in the runner only;
   the workflow does not commit to `release`. Packaged metadata (and therefore
   the management version display) uses that computed version.
+- Release notes resolve promotion PRs to their recorded master head commits and
+  list associated merged master PRs in that commit range, excluding promotion PRs.
+  Keep this snapshot-based selection; timestamps or the live master tip can
+  include unreleased changes or repeat changes from squash/rebase promotions.
 
 ## Open follow-ups
 
