@@ -21,6 +21,10 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   generated from these at build time. `test/openapi.test.mjs` fails if a documented
   operation does not exist or an implemented route (other than fixed 405/501
   rejections) is undocumented. Keep annotations accurate when behavior changes.
+- The OpenAPI `info.version` is the public API contract version (`apiVersion` in
+  `scripts/openapi.mjs`, currently `v1`), not the software release. Increment it
+  (`v2`, ...) with any agreed breaking API change. The exact software version is
+  only exposed to administrators via `GET /manage/version`.
 - Write code comments, documentation, and the API reference in English.
 - Preserve existing browser registrations and stored tokens during client
   modernization. The `SubscriptionsCookie` JSON array stores the client token
@@ -130,8 +134,8 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
 - Container and GitHub Release publication are independent of the production
   deployment job. Keep private deployment settings in the `production` environment.
 - Release-version changes are applied to package metadata in the runner only;
-  the workflow does not commit to `release`. OpenAPI and packaged metadata use
-  that computed version.
+  the workflow does not commit to `release`. Packaged metadata (and therefore
+  the management version display) uses that computed version.
 
 ## Open follow-ups
 

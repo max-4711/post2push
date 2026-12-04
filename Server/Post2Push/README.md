@@ -242,8 +242,8 @@ Summary cards and a proportional accepted/error bar show provider outcomes for t
 selected window, not a time series. An empty bar and an undefined acceptance rate
 mean there were no delivery attempts. The chart uses aggregate counts even when
 notification title logging is disabled; no external charting scripts are loaded.
-The dashboard header shows the deployed version from the packaged `package.json`. The public API reference
-(`public/api/`) also states this version.
+The dashboard header shows the deployed software version from the packaged `package.json`. It is not published
+elsewhere; the public API reference only states the API contract version (`v1`).
 
 Channel administrators may reveal a channel's push secret and subscription secret on explicit request (**Show
 credentials**; they are not part of the channel list and are hidden again when switching channels), edit the icon or
@@ -290,6 +290,9 @@ with the application:
 
 - `/<BASE_ROUTE>/public/api/`: interactive reference (Swagger UI)
 - `/<BASE_ROUTE>/public/api/openapi.json`: OpenAPI document
+
+The reference's `info.version` is the API contract version (`v1`), incremented only for
+breaking API changes; it does not reveal the deployed software release.
 
 CI also uploads `openapi.json` as a build artifact for every branch.
 

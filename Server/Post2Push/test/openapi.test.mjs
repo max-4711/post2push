@@ -62,3 +62,10 @@ test('every documented operation exists and every undocumented route only reject
         assert([405, 501].includes(response.status), `${method.toUpperCase()} ${path} is implemented but not documented`);
     }
 });
+
+test('public reference states the API contract version, not the software release', () => {
+    const { version } = require('../package.json');
+    const specification = generateSpecification();
+    assert.equal(specification.info.version, 'v1');
+    assert(!JSON.stringify(specification).includes(`"${version}"`));
+});
