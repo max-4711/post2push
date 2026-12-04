@@ -69,8 +69,12 @@ import { secretsEqual } from '../helpers/tokens';
  *           properties:
  *             p256dh:
  *               type: string
+ *               pattern: '^[A-Za-z0-9_-]+={0,2}$'
+ *               description: Base64url-encoded uncompressed P-256 public key (65 bytes).
  *             auth:
  *               type: string
+ *               pattern: '^[A-Za-z0-9_-]+={0,2}$'
+ *               description: Base64url-encoded authentication secret (16 bytes).
  *     ClientInput:
  *       type: object
  *       required: [DeliveryDetails]
