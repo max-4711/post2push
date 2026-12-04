@@ -46,6 +46,13 @@ files. Clearly distinguish proposed work from agreed decisions and completed wor
   messages.
 - Changes reaching `release` deploy to production immediately. Only update
   `release` from `master` when a release is intended.
+- Merge `master` -> `release` promotion PRs with **Create a merge commit**,
+  never squash or rebase: both branches are long-lived and must retain shared
+  ancestry. Feature PRs into `master` may still use squash or rebase unless they
+  carry a history repair; merge history-repair PRs with a merge commit too.
+- The release history repair incorporates the rebased v2.0.1/v2.0.2 promotion
+  commits without changing application files: all four release-only commits
+  were verified as patch-equivalent to commits already on `master`.
 
 ## Backend conventions
 

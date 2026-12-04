@@ -366,7 +366,17 @@ still requires the TLS reverse proxy described above.
   through pull requests.
 - `master` is the integration branch. It is not deployed.
 - `release` is the production branch: **every push to `release` deploys to
-  production.** Release by opening a pull request from `master` to `release`.
+  production.** Release by opening a pull request from `master` to `release`
+  and choosing **Create a merge commit**. Do not squash or rebase promotion PRs:
+  those methods copy changes into new commits without preserving shared ancestry,
+  which can cause conflicts in later releases even without direct commits to
+  `release`.
+
+To enforce this, configure an active branch ruleset targeting only `release`
+under **Settings -> Rules -> Rulesets**: enable **Require a pull request before
+merging** and set **Allowed merge methods** to **Merge** only. Do not require
+linear history on `release`, since that prevents merge commits. This leaves
+feature PR merge methods into `master` unchanged.
 
 ## GitHub CI
 
