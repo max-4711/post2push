@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,18 +6,19 @@ import SwaggerParser from '@apidevtools/swagger-parser';
 import swaggerJsdoc from 'swagger-jsdoc';
 
 const projectDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+/** Public API contract version, independent of the software release. Increment on breaking API changes. */
+export const apiVersion = 'v1';
 const swaggerUiFiles = ['swagger-ui.css', 'swagger-ui-bundle.js', 'swagger-ui-standalone-preset.js', 'favicon-16x16.png', 'favicon-32x32.png'];
 
 /** Collects the `@openapi` annotations of the route sources into one OpenAPI document. */
 export function generateSpecification() {
-    const { version } = JSON.parse(readFileSync(join(projectDirectory, 'package.json'), 'utf8'));
     return swaggerJsdoc({
         failOnErrors: true,
         definition: {
             openapi: '3.1.0',
             info: {
                 title: 'post2push API',
-                version,
+                version: apiVersion,
                 description: [
                     'Lightweight Web Push broker: create channels, register browser clients, subscribe them to channels, and push notifications to all subscribers.',
                     '',
