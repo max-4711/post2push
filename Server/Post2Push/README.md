@@ -40,6 +40,13 @@ Before deploying disabled-endpoint handling to an existing installation, run
 [`../../Database/migrate-delivery-disabled.sql`](../../Database/migrate-delivery-disabled.sql)
 once against its database. Fresh installations already include this column.
 
+Before deploying endpoint-based client deduplication to an existing installation,
+back up the database and run
+[`../../Database/migrate-client-endpoint.sql`](../../Database/migrate-client-endpoint.sql)
+once, immediately before deploying the new version: until it runs, new client
+registrations fail. The migration merges clients sharing a push endpoint into the
+most recently active one, moving their channel subscriptions to it.
+
 ### Push-provider failures and client recovery
 
 Provider HTTP **404 or 410** means the stored push subscription has expired.
@@ -54,9 +61,11 @@ still apply and may remove their data earlier.
 
 `PUT /clients/{token}` updates delivery details, re-enables delivery, and records
 activity while preserving the token and subscriptions. The browser's
-**Re-subscribe** buttons use this API. `POST /clients` with identical serialized
-delivery details returns the existing token without re-enabling it; different
-details register a new client rather than transferring existing subscriptions.
+**Re-subscribe** buttons use this API. Clients are unique per push endpoint.
+`POST /clients` with a known endpoint and the same keys returns the existing token
+and stores the new details (e.g. `expirationTime`) without re-enabling delivery;
+a known endpoint with different keys is rejected with **409**. A `PUT` to an
+endpoint of another client is also rejected with **409**.
 
 Other provider errors (including 400, 401/403, 413, 429, and 5xx) and network
 failures are logged and counted as failed deliveries, but do not disable the
